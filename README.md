@@ -131,8 +131,10 @@ abom catalogs
 - a symlink that points outside the checkout is rejected
 - a prompt, skill, or package lifecycle script that pipes a download into a shell is rejected
 - a skill or prompt that tells the agent to ignore or disregard earlier instructions is rejected
+- a skill or prompt that tells the user to install a required helper from a download, password archive, or paste site is rejected
+- a skill or prompt that contains hidden Unicode controls or whitespace padding is rejected
 
-A pull request that adds or edits a recipe also asks Copilot, with no checkout tools enabled, to review the cloned material for prompt injection, hidden instructions, secret exfiltration, and remote-shell install hooks. The job fails when that review does not pass.
+A pull request that adds or edits a recipe also asks Copilot, with no checkout tools enabled, to review the cloned skill text for prompt injection, hidden instructions, secret exfiltration, and remote-shell install hooks. The job fails when that review does not pass. NVIDIA SkillSpector is not a pull-request gate. A maintainer runs it locally once a week and files the report; see `SECURITY.md`.
 
 ## Advisories
 
@@ -146,7 +148,7 @@ abom report anthropics-skill-creator
 
 Public feed (for subscribe): <https://yanchao1999.github.io/abom/advisories.json>
 
-Set `ABOM_ADVISORIES` to a path or `https://` URL to replace the feed, or `ABOM_ADVISORIES_EXTRA` (`os.pathsep` separated paths/URLs) to overlay additional advisories. The rejection rules are versioned in `src/abom/rules.json`. Bundled source is `src/abom/advisories.json`. To publish one, append an object with `id`, `severity`, `summary`, `description`, `published`, and `affected` (`recipe` and/or `git`, optional `commits` / `refs`, or `all_commits: true`).
+Set `ABOM_ADVISORIES` to a path or `https://` URL to replace the feed, or `ABOM_ADVISORIES_EXTRA` (`os.pathsep` separated paths/URLs) to overlay additional advisories. The rejection rules are versioned in `src/abom/rules.json`. Bundled source is `src/abom/advisories.json`. To publish one, run `python scripts/next_advisory_id.py`, append an object with `id`, `severity`, `summary`, `description`, `published`, and `affected` (`recipe` and/or `git`, optional `commits` / `refs`, or `all_commits: true`), then merge to `main`. Report a compromise with the advisory issue template, or privately as described in `SECURITY.md`.
 
 ## Commands
 

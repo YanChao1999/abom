@@ -1,0 +1,47 @@
+name: Advisory report
+description: Report a catalog recipe that should become an ABOM advisory.
+title: "[advisory] "
+labels: ["advisory"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this for a confirmed or suspected compromise in a public catalog recipe.
+        If the issue is still exploitable and not yet blocked, use private vulnerability reporting instead of a public issue.
+  - type: input
+    id: recipe
+    attributes:
+      label: Recipe name
+      placeholder: yanchao-mulation
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Git URL, ref, and path
+      placeholder: https://github.com/YanChao1999/mulation-bot.git main skills/mulation
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit, if known
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options: [critical, high, medium, low]
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: Finding
+      description: What the material tries to do, and how you reproduced it.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: abom check output, SkillSpector excerpt, or file paths.

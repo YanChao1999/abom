@@ -61,7 +61,9 @@ class Rule:
     scan: tuple[str, ...] = ()
 
 
-RULE_CHECKS = frozenset({"kind-shape", "license-file", "symlink-escape", "unsafe-git", "advisory"})
+RULE_CHECKS = frozenset(
+    {"kind-shape", "license-file", "symlink-escape", "unsafe-git", "advisory", "hidden-text"}
+)
 RULE_SCANS = frozenset({"skill-tree", "prompt-text", "lifecycle-scripts", "mcp-command"})
 
 
