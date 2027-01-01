@@ -409,9 +409,7 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         workspace = arguments.get("workspace")
         return cmd_use(
             _required(arguments, "name"),
-            _workspace_target(
-                target if isinstance(target, str) else None, allow_nearest=True
-            ),
+            _workspace_target(target if isinstance(target, str) else None, allow_nearest=True),
             agent=agent if isinstance(agent, str) else None,
             link_name=arguments.get("link_name"),
             workspace=_workspace_target(workspace if isinstance(workspace, str) else None),
@@ -421,9 +419,7 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         target = arguments.get("target_repo")
         return cmd_unuse(
             _required(arguments, "name"),
-            _workspace_target(
-                target if isinstance(target, str) else None, allow_nearest=True
-            ),
+            _workspace_target(target if isinstance(target, str) else None, allow_nearest=True),
             confine=_mcp_workspace(),
         )
     if name == "update_catalog":

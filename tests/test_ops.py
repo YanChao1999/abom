@@ -546,9 +546,7 @@ def test_add_can_refresh_a_lock_to_a_newer_commit(tmp_path: Path, monkeypatch) -
     )
 
 
-def test_sync_restores_a_lock_after_the_catalog_pin_changes(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_sync_restores_a_lock_after_the_catalog_pin_changes(tmp_path: Path, monkeypatch) -> None:
     import shutil
 
     monkeypatch.setenv("ABOM_HOME", str(tmp_path / "home"))
@@ -563,9 +561,7 @@ def test_sync_restores_a_lock_after_the_catalog_pin_changes(
     lock_path = tmp_path / "abom.lock.json"
     cmd_lock(lock_path)
     locked = read_lock(lock_path)["local-skill"]["commit"]
-    pin = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=source, text=True
-    ).strip()
+    pin = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
     entry = _skill_entry("local-skill", str(source))
     entry["source"]["ref"] = pin
     _write_catalog(catalog, [entry])
@@ -581,9 +577,7 @@ def test_upgrade_follows_the_current_catalog_pin(tmp_path: Path, monkeypatch) ->
         tmp_path / "skill",
         {"skills/demo/SKILL.md": "---\nname: demo\ndescription: Demo skill.\n---\n\nv1\n"},
     )
-    first = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=source, text=True
-    ).strip()
+    first = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
     catalog = tmp_path / "recipes.json"
     entry = _skill_entry("local-skill", str(source))
     entry["source"]["ref"] = first
@@ -596,9 +590,7 @@ def test_upgrade_follows_the_current_catalog_pin(tmp_path: Path, monkeypatch) ->
     )
     _git(source, "add", "skills/demo/SKILL.md")
     _git(source, "commit", "-m", "v2")
-    second = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=source, text=True
-    ).strip()
+    second = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
     entry["source"]["ref"] = second
     _write_catalog(catalog, [entry])
     upgraded = cmd_upgrade("local-skill")

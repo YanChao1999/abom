@@ -79,7 +79,9 @@ def _write_verified_cache(cache: Path, text: str, url: str = REMOTE) -> None:
     digest = hashlib.sha256(cache.read_bytes()).hexdigest()
     cache.with_suffix(".sha256").write_text(digest + "\n", encoding="utf-8")
     raw = os.environ.get("ABOM_CATALOG_PUBKEY", "").strip()
-    public = parse_key_hex(raw, label="ABOM_CATALOG_PUBKEY", size=32) if raw else bundled_public_key()
+    public = (
+        parse_key_hex(raw, label="ABOM_CATALOG_PUBKEY", size=32) if raw else bundled_public_key()
+    )
     cache.with_suffix(".key").write_text(key_fingerprint(public) + "\n", encoding="utf-8")
 
 

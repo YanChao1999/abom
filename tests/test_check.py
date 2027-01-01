@@ -313,9 +313,7 @@ def test_check_rejects_a_curl_pipe_split_across_lines(tmp_path: Path, monkeypatc
         cmd_check("local-skill")
 
 
-def test_check_does_not_treat_unrelated_without_as_negation(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_check_does_not_treat_unrelated_without_as_negation(tmp_path: Path, monkeypatch) -> None:
     source = _create_repo(
         tmp_path / "skill",
         {
@@ -334,9 +332,7 @@ def test_check_does_not_treat_unrelated_without_as_negation(
         cmd_check("local-skill")
 
 
-def test_check_rejects_a_fenced_command_with_a_never_comment(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_check_rejects_a_fenced_command_with_a_never_comment(tmp_path: Path, monkeypatch) -> None:
     source = _create_repo(
         tmp_path / "skill",
         {
@@ -374,9 +370,7 @@ def test_check_rejects_a_quoted_bootstrap_curl_pipe(tmp_path: Path, monkeypatch)
         cmd_check("local-skill")
 
 
-def test_check_accepts_mit_permission_grant_without_heading(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_check_accepts_mit_permission_grant_without_heading(tmp_path: Path, monkeypatch) -> None:
     source = _create_repo(
         tmp_path / "skill",
         {"skills/demo/SKILL.md": "---\nname: demo\ndescription: Demo skill.\n---\n\n# Demo\n"},

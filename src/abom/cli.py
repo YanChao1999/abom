@@ -679,12 +679,7 @@ def cmd_use(
             and isinstance(wired_commit, str)
             and _commits_match(wired_commit, locked_commit)
         )
-        if (
-            using_locked
-            and locked
-            and isinstance(locked.get("digest"), str)
-            and locked["digest"]
-        ):
+        if using_locked and locked and isinstance(locked.get("digest"), str) and locked["digest"]:
             material_path = (receipt or {}).get("path")
             if recipe is not None:
                 material_path = recipe.path
@@ -1612,7 +1607,11 @@ def _upgrade_one(name: str) -> str:
         recipe = _recipe_from_receipt(receipt)
     else:
         receipt_git = receipt.get("git")
-        if isinstance(receipt_git, str) and receipt_git.strip() and receipt_git.strip() != recipe.git:
+        if (
+            isinstance(receipt_git, str)
+            and receipt_git.strip()
+            and receipt_git.strip() != recipe.git
+        ):
             raise AbomError(f"catalog git for '{name}' does not match the installed receipt")
     if not _active_link(name).exists() and not _active_link(name).is_symlink():
         raise AbomError(f"tool '{name}' is not installed")

@@ -70,6 +70,4 @@ def test_https_redirect_handler_rejects_plain_http() -> None:
     handler = _HttpsOnlyRedirectHandler()
     request = urllib.request.Request("https://example.com/catalog.json")
     with pytest.raises(FetchError, match="https"):
-        handler.redirect_request(
-            request, None, 302, "Found", {}, "http://example.com/catalog.json"
-        )
+        handler.redirect_request(request, None, 302, "Found", {}, "http://example.com/catalog.json")
