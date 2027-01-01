@@ -122,9 +122,11 @@ def main() -> int:
                     print(format_report(report), file=sys.stderr)
                     return 1
                 try:
-                    prompt = copilot_prompt(
-                        f"Recipe name: {recipe.name}\n{material_excerpt(recipe, destination)}"
+                    prefix = f"Recipe name: {recipe.name}\n"
+                    excerpt = material_excerpt(
+                        recipe, destination, max_chars=max(0, 50_000 - len(prefix))
                     )
+                    prompt = copilot_prompt(f"{prefix}{excerpt}")
                 except ReviewError as exc:
                     print(f"copilot review failed: {exc}", file=sys.stderr)
                     return 1

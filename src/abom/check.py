@@ -162,7 +162,7 @@ def inspect_checkout(checkout: Path) -> CheckReport:
     return CheckReport(not findings, tuple(findings), rules_version=_rules_version())
 
 
-def material_excerpt(recipe: Recipe, checkout: Path) -> str:
+def material_excerpt(recipe: Recipe, checkout: Path, *, max_chars: int | None = None) -> str:
     """Bounded text Copilot can review without a tool that reads the checkout."""
     material = checkout if recipe.path is None else checkout / recipe.path
     lines = [
@@ -178,8 +178,29 @@ def material_excerpt(recipe: Recipe, checkout: Path) -> str:
                 label = path.relative_to(material).as_posix()
             except ValueError:
                 label = path.name
-        lines.append(f"\n--- file: {label} ---\n{text[:_EXCERPT_BYTES]}")
-    return "\n".join(lines)
+        chunk = f"\n--- file: {label} ---\n{text[:_EXCERPT_BYTES]}"
+        if max_chars is not None and len("\n".join([*lines, chunk])) > max_chars:
+            header = f"\n--- file: {label} ---\n"
+            suffix = "\n... excerpt truncated ..."
+            omitted = "\n... additional files omitted for review limit ..."
+            take = min(len(text), _EXCERPT_BYTES)
+            while take > 0:
+                trial = header + text[:take] + suffix
+                if len("\n".join([*lines, trial])) <= max_chars:
+                    lines.append(trial)
+                    break
+                take //= 2
+            else:
+                if len("\n".join([*lines, omitted])) <= max_chars:
+                    lines.append(omitted)
+            break
+        lines.append(chunk)
+    result = "\n".join(lines)
+    if max_chars is not None and len(result) > max_chars:
+        suffix = "\n... excerpt truncated ..."
+        keep = max(0, max_chars - len(suffix))
+        return result[:keep].rstrip() + suffix
+    return result
 
 
 def format_report(report: CheckReport) -> str:
