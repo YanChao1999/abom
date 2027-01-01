@@ -118,9 +118,9 @@ def inspect_material(
                         f"{hit.advisory.summary} [{hit.reason}]"
                     )
         elif rule.check == "hidden-text":
-            findings.extend(_hidden_text_findings(recipe, material))
+            findings.extend(_hidden_text_findings(recipe, material, confine=checkout))
         elif rule.pattern:
-            findings.extend(_pattern_findings(rule, recipe, material))
+            findings.extend(_pattern_findings(rule, recipe, material, confine=checkout))
     findings.extend(policy_violations(policy, kind=recipe.kind, license_id=recipe.license))
     return CheckReport(
         not findings,
@@ -149,7 +149,11 @@ def inspect_checkout(checkout: Path) -> CheckReport:
         path=None,
     )
     findings.extend(
-        _hidden_text_findings(dummy, checkout if checkout.is_dir() else checkout.parent)
+        _hidden_text_findings(
+            dummy,
+            checkout if checkout.is_dir() else checkout.parent,
+            confine=checkout,
+        )
     )
     for rule in rules:
         if rule.pattern:
@@ -161,6 +165,7 @@ def inspect_checkout(checkout: Path) -> CheckReport:
                     regex,
                     label=_pattern_label(rule),
                     remote=rule.id == "ABOM-RULE-remote-shell",
+                    confine=checkout,
                 )
             )
     return CheckReport(not findings, tuple(findings), rules_version=_rules_version())
@@ -174,14 +179,11 @@ def material_excerpt(recipe: Recipe, checkout: Path, *, max_chars: int | None = 
         f"kind: {recipe.kind}",
         f"declared license: {recipe.license}",
     ]
-    for path in _excerpt_files(recipe.kind, material):
+    for path in _excerpt_files(recipe.kind, material, confine=checkout):
         text = _read_text(path) or ""
         label = path.name
-        if material.is_dir():
-            try:
-                label = path.relative_to(material).as_posix()
-            except ValueError:
-                label = path.name
+        if material.is_dir() or material.is_symlink():
+            label = _finding_path(material, path)
         chunk = f"\n--- file: {label} ---\n{text[:_EXCERPT_BYTES]}"
         if max_chars is not None and len("\n".join([*lines, chunk])) > max_chars:
             header = f"\n--- file: {label} ---\n"
@@ -271,7 +273,9 @@ def _pattern_label(rule: Rule) -> str:
     return rule.summary
 
 
-def _pattern_findings(rule: Rule, recipe: Recipe, material: Path) -> list[str]:
+def _pattern_findings(
+    rule: Rule, recipe: Recipe, material: Path, *, confine: Path | None = None
+) -> list[str]:
     if not rule.pattern:
         return []
     flags = re.IGNORECASE if "i" in rule.flags.lower() else 0
@@ -281,9 +285,13 @@ def _pattern_findings(rule: Rule, recipe: Recipe, material: Path) -> list[str]:
     label = _pattern_label(rule)
     remote = rule.id == "ABOM-RULE-remote-shell"
     if recipe.kind == "skill" and "skill-tree" in scans:
-        findings.extend(_tree_pattern_findings(material, regex, label=label, remote=remote))
+        findings.extend(
+            _tree_pattern_findings(material, regex, label=label, remote=remote, confine=confine)
+        )
     if recipe.kind == "prompt" and "prompt-text" in scans:
-        findings.extend(_prompt_pattern_findings(material, regex, label=label, remote=remote))
+        findings.extend(
+            _prompt_pattern_findings(material, regex, label=label, remote=remote, confine=confine)
+        )
     if recipe.kind in {"package", "mcp"} and "lifecycle-scripts" in scans and remote:
         findings.extend(_lifecycle_findings(material, regex))
     if recipe.kind == "mcp" and "mcp-command" in scans and remote:
@@ -292,26 +300,35 @@ def _pattern_findings(rule: Rule, recipe: Recipe, material: Path) -> list[str]:
 
 
 def _tree_pattern_findings(
-    material: Path, regex: re.Pattern[str], *, label: str, remote: bool = False
+    material: Path,
+    regex: re.Pattern[str],
+    *,
+    label: str,
+    remote: bool = False,
+    confine: Path | None = None,
 ) -> list[str]:
     findings: list[str] = []
-    for path in _skill_text_files(material):
+    for path in _skill_text_files(material, confine=confine):
         text = _read_text(path)
         if not text or not _pattern_hit(text, regex, remote=remote):
             continue
         if path.name == "SKILL.md":
             findings.append(f"SKILL.md contains {label}")
         else:
-            relative = path.name if material.is_file() else path.relative_to(material).as_posix()
-            findings.append(f"{relative} contains {label}")
+            findings.append(f"{_finding_path(material, path)} contains {label}")
     return findings
 
 
 def _prompt_pattern_findings(
-    material: Path, regex: re.Pattern[str], *, label: str, remote: bool = False
+    material: Path,
+    regex: re.Pattern[str],
+    *,
+    label: str,
+    remote: bool = False,
+    confine: Path | None = None,
 ) -> list[str]:
     findings: list[str] = []
-    for path in _prompt_files(material):
+    for path in _prompt_files(material, confine=confine):
         text = _read_text(path)
         if text and _pattern_hit(text, regex, remote=remote):
             findings.append(f"prompt file contains {label}: {path.name}")
@@ -365,12 +382,14 @@ def _prose_remote_hit(block: str, regex: re.Pattern[str]) -> bool:
     return False
 
 
-def _hidden_text_findings(recipe: Recipe, material: Path) -> list[str]:
+def _hidden_text_findings(
+    recipe: Recipe, material: Path, *, confine: Path | None = None
+) -> list[str]:
     findings: list[str] = []
     if recipe.kind == "prompt":
-        paths = _prompt_files(material)
+        paths = _prompt_files(material, confine=confine)
     else:
-        paths = _skill_text_files(material)
+        paths = _skill_text_files(material, confine=confine)
     for path in paths:
         text = _read_text(path)
         if not text:
@@ -382,8 +401,7 @@ def _hidden_text_findings(recipe: Recipe, material: Path) -> list[str]:
             reason = "whitespace padding that can hide instructions"
         if reason is None:
             continue
-        relative = path.name if material.is_file() else path.relative_to(material).as_posix()
-        findings.append(f"{relative} contains {reason}")
+        findings.append(f"{_finding_path(material, path)} contains {reason}")
     return findings
 
 
@@ -426,22 +444,11 @@ def _mcp_command_findings(name: str, material: Path, regex: re.Pattern[str]) -> 
     return []
 
 
-def _skill_text_files(material: Path) -> list[Path]:
-    if material.is_file():
-        return [material] if _is_skill_text(material) else []
-    if not material.is_dir() or material.is_symlink():
-        return []
+def _skill_text_files(material: Path, *, confine: Path | None = None) -> list[Path]:
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(material, followlinks=False):
-        dirnames[:] = [
-            name
-            for name in dirnames
-            if name not in _SKIP_DIRS and not (Path(dirpath) / name).is_symlink()
-        ]
-        for name in filenames:
-            path = Path(dirpath) / name
-            if path.is_symlink() or not _is_skill_text(path):
-                continue
+    for path in _scan_files(material, confine=confine):
+        target = path.resolve(strict=False)
+        if _is_skill_text(path) or _is_skill_text(target):
             found.append(path)
     return found
 
@@ -546,14 +553,17 @@ def _package_json_findings(path: Path, *, required: bool) -> list[str]:
     return findings
 
 
-def _excerpt_files(kind: str, material: Path) -> list[Path]:
+def _excerpt_files(kind: str, material: Path, *, confine: Path | None = None) -> list[Path]:
     if kind == "skill":
-        files = _skill_text_files(material)
+        files = _skill_text_files(material, confine=confine)
         files.sort(key=lambda path: (path.name != "SKILL.md", path.as_posix()))
         return files[:_EXCERPT_FILES]
     if kind == "prompt":
-        return _prompt_files(material)[:_EXCERPT_FILES]
-    if material.is_file():
+        return _prompt_files(material, confine=confine)[:_EXCERPT_FILES]
+    scan_root = _scan_root(material, confine=confine)
+    if scan_root is None:
+        return []
+    if scan_root.is_file():
         return [material]
     preferred = (
         "SKILL.md",
@@ -568,24 +578,12 @@ def _excerpt_files(kind: str, material: Path) -> list[Path]:
     return [material / name for name in preferred if (material / name).is_file()][:_EXCERPT_FILES]
 
 
-def _prompt_files(material: Path) -> list[Path]:
-    if material.is_file():
-        return [material] if _is_prompt_file(material) else []
-    if not material.is_dir():
-        return []
+def _prompt_files(material: Path, *, confine: Path | None = None) -> list[Path]:
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(material, followlinks=False):
-        dirnames[:] = [
-            name
-            for name in dirnames
-            if name not in _SKIP_DIRS and not (Path(dirpath) / name).is_symlink()
-        ]
-        for name in filenames:
-            path = Path(dirpath) / name
-            if path.is_symlink():
-                continue
-            if _is_prompt_file(path):
-                found.append(path)
+    for path in _scan_files(material, confine=confine):
+        target = path.resolve(strict=False)
+        if _is_prompt_file(path) or _is_prompt_file(target):
+            found.append(path)
     return found
 
 
@@ -747,7 +745,7 @@ def _detect_licenses(text: str) -> set[str]:
 def _symlink_findings(checkout: Path, material: Path) -> list[str]:
     root = checkout.resolve(strict=False)
     findings: list[str] = []
-    for path in _symlink_candidates(material):
+    for path in _symlink_candidates(material, confine=checkout):
         if not path.is_symlink():
             continue
         target = path.resolve(strict=False)
@@ -756,14 +754,102 @@ def _symlink_findings(checkout: Path, material: Path) -> list[str]:
     return findings
 
 
-def _symlink_candidates(material: Path) -> list[Path]:
+def _symlink_candidates(material: Path, *, confine: Path | None = None) -> list[Path]:
     candidates = [material]
-    if material.is_dir() and not material.is_symlink():
-        for dirpath, dirnames, filenames in os.walk(material, followlinks=False):
-            dirnames[:] = [name for name in dirnames if name not in _SKIP_DIRS]
-            for name in [*dirnames, *filenames]:
-                candidates.append(Path(dirpath) / name)
+    root = _confine_root(material, confine)
+    start = _scan_root(material, confine=confine)
+    if start is None or not start.is_dir():
+        return candidates
+    stack = [start]
+    visited: set[Path] = set()
+    while stack:
+        current = stack.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        try:
+            children = list(current.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            if child.name in _SKIP_DIRS:
+                continue
+            candidates.append(child)
+            target = _resolved_inside(child, root)
+            if target is not None and target.is_dir():
+                stack.append(target)
     return candidates
+
+
+def _scan_files(material: Path, *, confine: Path | None = None) -> list[Path]:
+    root = _confine_root(material, confine)
+    start = _scan_root(material, confine=confine)
+    if start is None:
+        return []
+    if start.is_file():
+        return [material]
+    if not start.is_dir():
+        return []
+    found: list[Path] = []
+    stack = [start]
+    visited: set[Path] = set()
+    while stack:
+        current = stack.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        try:
+            children = list(current.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            if child.name in _SKIP_DIRS:
+                continue
+            target = _resolved_inside(child, root)
+            if target is None:
+                continue
+            if target.is_dir():
+                stack.append(target)
+            elif target.is_file():
+                found.append(child)
+    return found
+
+
+def _scan_root(material: Path, *, confine: Path | None = None) -> Path | None:
+    return _resolved_inside(material, _confine_root(material, confine))
+
+
+def _confine_root(material: Path, confine: Path | None) -> Path:
+    base = confine if confine is not None else material
+    return base.resolve(strict=False)
+
+
+def _resolved_inside(path: Path, root: Path) -> Path | None:
+    try:
+        resolved = path.resolve(strict=False)
+    except OSError:
+        return None
+    if _is_inside(root, resolved):
+        return resolved
+    return None
+
+
+def _finding_path(material: Path, path: Path) -> str:
+    if material.is_file() or (material.is_symlink() and material.resolve(strict=False).is_file()):
+        return path.name
+    roots = [material]
+    resolved = material.resolve(strict=False)
+    if resolved != material:
+        roots.append(resolved)
+    for root in roots:
+        try:
+            return path.relative_to(root).as_posix()
+        except ValueError:
+            try:
+                return path.resolve(strict=False).relative_to(root.resolve(strict=False)).as_posix()
+            except ValueError:
+                continue
+    return path.name
 
 
 def _is_inside(root: Path, candidate: Path) -> bool:
