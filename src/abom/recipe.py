@@ -356,17 +356,55 @@ def parse_catalog(
 
 def recipe_changes(base_text: str | None, head_text: str) -> list[tuple[str, Recipe]]:
     """Return added or updated recipes. Both catalogs must validate when present."""
+    return [(action, recipe) for action, recipe, *_rest in recipe_change_rows(base_text, head_text)]
+
+
+def _material_source(entry: dict) -> tuple[str, str | None]:
+    source = entry.get("source")
+    if not isinstance(source, dict):
+        return "", None
+    git = source.get("git")
+    git_text = git.strip() if isinstance(git, str) else ""
+    raw_path = source.get("path")
+    if isinstance(raw_path, str) and raw_path.strip():
+        path = raw_path.strip()
+    else:
+        path = None
+    return git_text, path
+
+
+def recipe_needs_copilot_review(
+    action: str, base_entry: dict | None, head_entry: dict
+) -> bool:
+    """Copilot review targets new recipes or changes to where material is fetched."""
+    if action == "added":
+        return True
+    if base_entry is None:
+        return True
+    if _material_source(base_entry) != _material_source(head_entry):
+        return True
+    for key in ("kind", "license"):
+        if base_entry.get(key) != head_entry.get(key):
+            return True
+    return False
+
+
+def recipe_change_rows(
+    base_text: str | None, head_text: str
+) -> list[tuple[str, Recipe, dict | None, dict]]:
+    """Return added or updated recipes with their catalog rows."""
     head, head_entries = parse_catalog(head_text, "head", core=True)
     base_entries: dict[str, dict] = {}
     if base_text is not None and base_text.strip():
         _base, base_entries = parse_catalog(base_text, "base", core=False)
-    changes: list[tuple[str, Recipe]] = []
+    changes: list[tuple[str, Recipe, dict | None, dict]] = []
     for name, recipe in sorted(head.items()):
         previous = base_entries.get(name)
+        current = head_entries[name]
         if previous is None:
-            changes.append(("added", recipe))
-        elif previous != head_entries[name]:
-            changes.append(("updated", recipe))
+            changes.append(("added", recipe, None, current))
+        elif previous != current:
+            changes.append(("updated", recipe, previous, current))
     return changes
 
 

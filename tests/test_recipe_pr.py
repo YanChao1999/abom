@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from abom.recipe import RecipeError, recipe_changes
+from abom.recipe import RecipeError, recipe_changes, recipe_needs_copilot_review
 
 
 def _catalog(entries: list[dict]) -> str:
@@ -83,3 +83,26 @@ def test_new_recipe_with_an_unknown_license_fails() -> None:
     head = _catalog([_entry("abom-skill", license_id="proprietary")])
     with pytest.raises(RecipeError, match="proprietary"):
         recipe_changes(None, head)
+
+
+def test_copilot_review_is_needed_for_added_recipes() -> None:
+    entry = _entry("abom-skill")
+    assert recipe_needs_copilot_review("added", None, entry) is True
+
+
+def test_copilot_review_skips_a_commit_pin_only_update() -> None:
+    base = _entry("abom-skill")
+    head = {**base, "source": {**base["source"], "ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+    assert recipe_needs_copilot_review("updated", base, head) is False
+
+
+def test_copilot_review_is_needed_when_git_changes() -> None:
+    base = _entry("abom-skill")
+    head = {
+        **base,
+        "source": {
+            **base["source"],
+            "git": "https://example.com/other.git",
+        },
+    }
+    assert recipe_needs_copilot_review("updated", base, head) is True

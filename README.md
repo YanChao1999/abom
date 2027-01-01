@@ -134,7 +134,7 @@ abom catalogs
 - a skill or prompt that tells the user to install a required helper from a download, password archive, or paste site is rejected
 - a skill or prompt that contains hidden Unicode controls or whitespace padding is rejected
 
-A pull request that adds or edits a recipe also asks Copilot, with no checkout tools enabled, to review the cloned skill text for prompt injection, hidden instructions, secret exfiltration, and remote-shell install hooks. The job fails when that review does not pass. NVIDIA SkillSpector is not a pull-request gate. A maintainer runs it locally once a week and files the report; see `SECURITY.md`.
+A pull request that adds a recipe or changes where material is fetched (`source.git` / `source.path`) also asks Copilot, with no checkout tools enabled, to review the cloned skill text for prompt injection, hidden instructions, secret exfiltration, and remote-shell install hooks. Commit-pin-only catalog edits rely on `abom check` instead. The job fails when that review does not pass. NVIDIA SkillSpector is not a pull-request gate. A maintainer runs it locally once a week and files the report; see `SECURITY.md`.
 
 ## Advisories
 

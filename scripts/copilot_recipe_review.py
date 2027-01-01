@@ -19,7 +19,7 @@ sys.path.insert(0, str(_ROOT / "src"))
 
 from abom.check import format_report, inspect_material, material_excerpt
 from abom.cli import AbomError, _clone_recipe
-from abom.recipe import RecipeError, recipe_changes
+from abom.recipe import RecipeError, recipe_change_rows, recipe_needs_copilot_review
 
 CATALOG = Path("src/abom/recipes.json")
 _VERDICT = re.compile(r"(?im)^([a-z0-9][a-z0-9._-]*):\s*(pass|fail)\b(?:\s*-\s*(.+))?$")
@@ -107,7 +107,7 @@ def main() -> int:
     head_text = (_ROOT / CATALOG).read_text(encoding="utf-8")
     base_text = base_catalog_text(os.environ.get("BASE_REF", ""))
     try:
-        changes = recipe_changes(base_text, head_text)
+        changes = recipe_change_rows(base_text, head_text)
     except RecipeError as exc:
         print(f"recipe check failed: {exc}", file=sys.stderr)
         return 1
@@ -119,7 +119,7 @@ def main() -> int:
     try:
         with tempfile.TemporaryDirectory(prefix="abom-copilot-") as temporary:
             root = Path(temporary)
-            for action, recipe in changes:
+            for action, recipe, base_entry, head_entry in changes:
                 destination = root / recipe.name
                 _clone_recipe(recipe, destination)
                 report = inspect_material(recipe, destination)
@@ -130,6 +130,13 @@ def main() -> int:
                     print(
                         f"copilot review skipped for updated recipe '{recipe.name}': "
                         "abom check failed",
+                        file=sys.stderr,
+                    )
+                    continue
+                if not recipe_needs_copilot_review(action, base_entry, head_entry):
+                    print(
+                        f"copilot review skipped for '{recipe.name}': "
+                        "commit pin or metadata only",
                         file=sys.stderr,
                     )
                     continue
@@ -161,6 +168,7 @@ def main() -> int:
         for problem in problems:
             print(f"- {problem}", file=sys.stderr)
         return 1
+    print("copilot recipe review complete")
     return 0
 
 
