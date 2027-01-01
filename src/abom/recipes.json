@@ -272,7 +272,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/YanChao1999/abom.git",
-        "ref": "ae794a4c20dca768dc4f1ee388f0d8621543f48b",
+        "ref": "3d06dd3a44f911b191ddbfb5eed23ed189c74096",
         "path": "skills/abom"
       }
     },
@@ -284,7 +284,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/YanChao1999/abom.git",
-        "ref": "ae794a4c20dca768dc4f1ee388f0d8621543f48b"
+        "ref": "3d06dd3a44f911b191ddbfb5eed23ed189c74096"
       }
     },
     {
@@ -295,7 +295,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/YanChao1999/abom.git",
-        "ref": "ae794a4c20dca768dc4f1ee388f0d8621543f48b",
+        "ref": "3d06dd3a44f911b191ddbfb5eed23ed189c74096",
         "path": "mcp"
       }
     },
