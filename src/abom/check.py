@@ -131,6 +131,37 @@ def inspect_material(
     )
 
 
+def inspect_local(kind: str, material: Path, *, confine: Path) -> CheckReport:
+    """Scan a workspace skill or prompt that has no catalog recipe."""
+    try:
+        rules_version, rules = load_rules()
+    except AdvisoryError as exc:
+        return CheckReport(False, (str(exc),), rules_version="unknown")
+    dummy = Recipe(
+        name="workspace",
+        kind=kind,
+        description="workspace material",
+        homepage="",
+        license="MIT",
+        git="https://example.invalid/workspace.git",
+        ref="main",
+        path=None,
+    )
+    findings: list[str] = []
+    scan_root = material
+    if material.is_symlink():
+        resolved = material.resolve(strict=False)
+        if resolved.exists():
+            scan_root = resolved
+    findings.extend(_symlink_findings(confine, scan_root if scan_root.exists() else material))
+    findings.extend(_kind_findings(kind, scan_root if scan_root.exists() else material))
+    findings.extend(_hidden_text_findings(dummy, scan_root, confine=confine))
+    for rule in rules:
+        if rule.pattern:
+            findings.extend(_pattern_findings(rule, dummy, scan_root, confine=confine))
+    return CheckReport(not findings, tuple(findings), rules_version=rules_version)
+
+
 def inspect_checkout(checkout: Path) -> CheckReport:
     """Scan an ad-hoc clone that has no recipe kind."""
     findings = _symlink_findings(checkout, checkout)
