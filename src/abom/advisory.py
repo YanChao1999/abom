@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from abom.net import FetchError, fetch_https_text
+from abom.trust import TrustError, fetch_verified_text, public_key_for_env
 
 ADVISORIES_SCHEMA = "abom.advisories/v1"
 RULES_SCHEMA = "abom.rules/v1"
@@ -207,7 +208,11 @@ def _rule_from_mapping(data: dict) -> Rule:
 
 
 def read_advisories_text(source: str | Path) -> tuple[str, str]:
-    """Return (text, label) for a path or https URL."""
+    """Return (text, label) for a path or https URL.
+
+    Default and replacement https feeds are verified before they are cached.
+    Extra overlay URLs stay user-chosen and are fetched without a signature.
+    """
     if isinstance(source, str) and URL_RE.match(source):
         if not source.lower().startswith("https://"):
             raise AdvisoryError(f"advisory url must be https: {source}")
@@ -221,6 +226,16 @@ def read_advisories_text(source: str | Path) -> tuple[str, str]:
         return path.read_text(encoding="utf-8"), str(path)
     except OSError as exc:
         raise AdvisoryError(f"could not read advisories '{path}': {exc}") from exc
+
+
+def _fetch_verified_advisories(url: str) -> str:
+    try:
+        public = public_key_for_env("ABOM_ADVISORIES_PUBKEY")
+        return fetch_verified_text(
+            url, timeout=_FEED_TIMEOUT, user_agent="abom-advisories/1", public=public
+        )
+    except TrustError as exc:
+        raise AdvisoryError(f"could not fetch advisories '{url}': {exc}") from exc
 
 
 def advisory_sources() -> list[str | Path]:
@@ -245,12 +260,18 @@ def _feed_cache_paths() -> tuple[Path, Path]:
     return cache, cache.with_suffix(".url")
 
 
+def _feed_digest_path(cache: Path) -> Path:
+    return cache.with_suffix(".sha256")
+
+
 def _feed_cache_is_usable(path: Path) -> bool:
     try:
         parse_advisories(path.read_text(encoding="utf-8"), str(path))
+        expected = _feed_digest_path(path).read_text(encoding="utf-8").strip()
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
     except (OSError, AdvisoryError, UnicodeError):
         return False
-    return True
+    return bool(expected) and expected == actual
 
 
 def _feed_cache_is_fresh(cache: Path, marker: Path, url: str) -> bool:
@@ -271,6 +292,8 @@ def _write_feed_cache(cache: Path, marker: Path, url: str, text: str) -> None:
     temporary.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
     temporary.replace(cache)
     marker.write_text(url + "\n", encoding="utf-8")
+    digest = hashlib.sha256(cache.read_bytes()).hexdigest()
+    _feed_digest_path(cache).write_text(digest + "\n", encoding="utf-8")
 
 
 def _resolve_remote_feed(url: str) -> Path:
@@ -278,9 +301,9 @@ def _resolve_remote_feed(url: str) -> Path:
     if _feed_cache_is_fresh(cache, marker, url):
         return cache
     try:
-        remote_text = fetch_https_text(url, timeout=_FEED_TIMEOUT, user_agent="abom-advisories/1")
+        remote_text = _fetch_verified_advisories(url)
         parse_advisories(remote_text, url)
-    except (FetchError, AdvisoryError):
+    except AdvisoryError:
         if _feed_cache_is_usable(cache):
             try:
                 recorded = marker.read_text(encoding="utf-8").strip()
@@ -302,10 +325,10 @@ def refresh_advisory_feed() -> str:
         return f"advisories  packaged  {count} records"
     cache, marker = _feed_cache_paths()
     try:
-        remote_text = fetch_https_text(url, timeout=_FEED_TIMEOUT, user_agent="abom-advisories/1")
+        remote_text = _fetch_verified_advisories(url)
         records = parse_advisories(remote_text, url)
-    except FetchError as exc:
-        raise AdvisoryError(str(exc)) from exc
+    except AdvisoryError:
+        raise
     _write_feed_cache(cache, marker, url, remote_text)
     return f"updated advisories  {url}  {len(records)} records"
 

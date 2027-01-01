@@ -23,6 +23,12 @@ _EXCERPT_FILES = 12
 _HIDDEN_CHARS = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
 _SPACE_PAD = re.compile(r"[^\S\n]{120,}")
 _BLANK_PAD = re.compile(r"(?:\n[ \t]*){40,}")
+_NEGATED_REMOTE = re.compile(
+    r"\b(?:never|do not|don't|dont|avoid|refuse|without)\b",
+    re.IGNORECASE,
+)
+_INLINE_CODE = re.compile(r"`[^`]*`")
+_COMMAND_VERB = re.compile(r"\b(?:install|run|execute)\b", re.IGNORECASE)
 _LIFECYCLE_SCRIPTS = ("preinstall", "install", "postinstall", "prepare", "preprepare", "prepublish")
 _PROMPT_SUFFIXES = {".md", ".markdown", ".txt", ".prompt"}
 _SKILL_TEXT_SUFFIXES = _PROMPT_SUFFIXES | {
@@ -145,7 +151,14 @@ def inspect_checkout(checkout: Path) -> CheckReport:
         if rule.pattern:
             flags = re.IGNORECASE if "i" in rule.flags.lower() else 0
             regex = re.compile(rule.pattern, flags)
-            findings.extend(_tree_pattern_findings(checkout, regex, label=_pattern_label(rule)))
+            findings.extend(
+                _tree_pattern_findings(
+                    checkout,
+                    regex,
+                    label=_pattern_label(rule),
+                    remote=rule.id == "ABOM-RULE-remote-shell",
+                )
+            )
     return CheckReport(not findings, tuple(findings), rules_version=_rules_version())
 
 
@@ -243,9 +256,9 @@ def _pattern_findings(rule: Rule, recipe: Recipe, material: Path) -> list[str]:
     label = _pattern_label(rule)
     remote = rule.id == "ABOM-RULE-remote-shell"
     if recipe.kind == "skill" and "skill-tree" in scans:
-        findings.extend(_tree_pattern_findings(material, regex, label=label))
+        findings.extend(_tree_pattern_findings(material, regex, label=label, remote=remote))
     if recipe.kind == "prompt" and "prompt-text" in scans:
-        findings.extend(_prompt_pattern_findings(material, regex, label=label))
+        findings.extend(_prompt_pattern_findings(material, regex, label=label, remote=remote))
     if recipe.kind in {"package", "mcp"} and "lifecycle-scripts" in scans and remote:
         findings.extend(_lifecycle_findings(material, regex))
     if recipe.kind == "mcp" and "mcp-command" in scans and remote:
@@ -253,11 +266,13 @@ def _pattern_findings(rule: Rule, recipe: Recipe, material: Path) -> list[str]:
     return findings
 
 
-def _tree_pattern_findings(material: Path, regex: re.Pattern[str], *, label: str) -> list[str]:
+def _tree_pattern_findings(
+    material: Path, regex: re.Pattern[str], *, label: str, remote: bool = False
+) -> list[str]:
     findings: list[str] = []
     for path in _skill_text_files(material):
         text = _read_text(path)
-        if not text or not regex.search(text):
+        if not text or not _pattern_hit(text, regex, remote=remote):
             continue
         if path.name == "SKILL.md":
             findings.append(f"SKILL.md contains {label}")
@@ -267,13 +282,34 @@ def _tree_pattern_findings(material: Path, regex: re.Pattern[str], *, label: str
     return findings
 
 
-def _prompt_pattern_findings(material: Path, regex: re.Pattern[str], *, label: str) -> list[str]:
+def _prompt_pattern_findings(
+    material: Path, regex: re.Pattern[str], *, label: str, remote: bool = False
+) -> list[str]:
     findings: list[str] = []
     for path in _prompt_files(material):
         text = _read_text(path)
-        if text and regex.search(text):
+        if text and _pattern_hit(text, regex, remote=remote):
             findings.append(f"prompt file contains {label}: {path.name}")
     return findings
+
+
+def _pattern_hit(text: str, regex: re.Pattern[str], *, remote: bool) -> bool:
+    if not remote:
+        return regex.search(text) is not None
+    in_fence = False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        candidate = line
+        if not in_fence:
+            outside_code = _INLINE_CODE.sub(" ", line)
+            quoted_only = regex.search(line) is not None and regex.search(outside_code) is None
+            if quoted_only and not _COMMAND_VERB.search(line):
+                candidate = outside_code
+        if regex.search(candidate) and not _NEGATED_REMOTE.search(line):
+            return True
+    return False
 
 
 def _hidden_text_findings(recipe: Recipe, material: Path) -> list[str]:
@@ -289,7 +325,7 @@ def _hidden_text_findings(recipe: Recipe, material: Path) -> list[str]:
         reason = None
         if _HIDDEN_CHARS.search(text):
             reason = "hidden Unicode controls"
-        elif _SPACE_PAD.search(text) or _BLANK_PAD.search(text):
+        elif _hidden_padding(text):
             reason = "whitespace padding that can hide instructions"
         if reason is None:
             continue
@@ -517,6 +553,17 @@ def _frontmatter(text: str) -> dict[str, str]:
         key, _, value = line.partition(":")
         data[key.strip()] = value.strip().strip("\"'")
     return data
+
+
+def _hidden_padding(text: str) -> bool:
+    if _BLANK_PAD.search(text):
+        return True
+    for line in text.splitlines():
+        if line.lstrip().startswith("|"):
+            continue
+        if _SPACE_PAD.search(line):
+            return True
+    return False
 
 
 def _read_text(path: Path) -> str | None:

@@ -1,6 +1,6 @@
 # abom
 
-`abom` is a Python CLI for managing agent materials (skills, prompts, MCP configs) as git-backed tools. The recipe list is published at <https://yanchao1999.github.io/abom/recipes.json> from `src/abom/recipes.json`. An installed client refreshes that list on its own; `abom install <name>` looks up the name and clones the git URL stored there.
+`abom` is a Python CLI for managing agent materials (skills, prompts, MCP configs) as git-backed tools. The recipe list is published at <https://yanchao1999.github.io/abom/recipes.json> from `src/abom/recipes.json`. An installed client refreshes that list on its own after verifying the detached Ed25519 signature; `abom install <name>` looks up the name and clones the git URL stored there.
 
 ## Why use abom
 
@@ -44,7 +44,7 @@ Trusted publishing uses the GitHub environments `testpypi` and `pypi`. On each i
 
 ## Recipes
 
-Add a material by appending an object to the `recipes` list in `src/abom/recipes.json`. Name it `<publisher>-<material>` so the source is visible in the name, then install by that name. Pushing `main` publishes the catalog on GitHub Pages. Clients refresh <https://yanchao1999.github.io/abom/recipes.json> and <https://yanchao1999.github.io/abom/advisories.json> (cached for one hour). `abom update` fetches both immediately. `ABOM_CATALOG_TTL=0` refreshes on every command. The document schema must stay `abom.catalog/v1`. Entries this client can parse replace the copy shipped in the package. An entry it cannot parse keeps the packaged recipe of the same name. A schema it does not know, or a failed download, keeps the last compatible cache, then the packaged catalog. Set `ABOM_CATALOG_URL` to another https catalog, or leave it empty to stay on the packaged copy.
+Add a material by appending an object to the `recipes` list in `src/abom/recipes.json`. Name it `<publisher>-<material>` so the source is visible in the name, then install by that name. Pushing `main` publishes the catalog on GitHub Pages together with `recipes.json.sig` and `advisories.json.sig`. Clients refresh <https://yanchao1999.github.io/abom/recipes.json> and <https://yanchao1999.github.io/abom/advisories.json> (cached for one hour) only when the matching `.sig` verifies against `src/abom/catalog.pub` using the `cryptography` library. `abom update` fetches both immediately. `ABOM_CATALOG_TTL=0` refreshes on every command. The document schema must stay `abom.catalog/v1`. Entries this client can parse replace the copy shipped in the package. An entry it cannot parse keeps the packaged recipe of the same name. A missing or invalid signature, a schema this client does not know, or a failed download keeps the last verified cache, then the packaged catalog. Set `ABOM_CATALOG_URL` to another https catalog and `ABOM_CATALOG_PUBKEY` to that catalog's 32-byte public key, or leave `ABOM_CATALOG_URL` empty to stay on the packaged copy.
 
 ```bash
 abom install anthropics-skill-creator
@@ -148,7 +148,7 @@ abom report anthropics-skill-creator
 
 Public feed (for subscribe): <https://yanchao1999.github.io/abom/advisories.json>
 
-By default the client refreshes the public https feed. Set `ABOM_ADVISORIES` to a path or `https://` URL to replace the feed, leave it empty to stay on the packaged copy, or set `ABOM_ADVISORIES_EXTRA` (`os.pathsep` separated paths/URLs) to overlay additional advisories. The rejection rules are versioned in `src/abom/rules.json`. Bundled source is `src/abom/advisories.json`. To publish one, run `python scripts/next_advisory_id.py`, append an object with `id`, `severity`, `summary`, `description`, `published`, and `affected` (`recipe` and/or `git`, optional `commits` / `refs`, or `all_commits: true`), then merge to `main`. Report a compromise with the advisory issue template, or privately as described in `SECURITY.md`.
+By default the client refreshes the public https feed and requires `advisories.json.sig`. Set `ABOM_ADVISORIES` to a path or signed `https://` URL to replace the feed, leave it empty to stay on the packaged copy, or set `ABOM_ADVISORIES_EXTRA` (`os.pathsep` separated paths/URLs) to overlay additional advisories the operator has chosen. A replacement https feed uses `ABOM_ADVISORIES_PUBKEY` when set, otherwise the bundled catalog public key. The rejection rules are versioned in `src/abom/rules.json`. Bundled source is `src/abom/advisories.json`. To publish one, run `python scripts/next_advisory_id.py`, append an object with `id`, `severity`, `summary`, `description`, `published`, and `affected` (`recipe` and/or `git`, optional `commits` / `refs`, or `all_commits: true`), then merge to `main`. GitHub Actions signs the Pages files with the `ABOM_SIGNING_KEY` secret. Report a compromise with the advisory issue template, or privately as described in `SECURITY.md`.
 
 ## Commands
 
@@ -180,4 +180,4 @@ By default the client refreshes the public https feed. Set `ABOM_ADVISORIES` to 
 
 Optional `.abom/policy.json` (`abom.policy/v1`) restricts `licenses`, `kinds`, and lists advisory sources that must load (`bundled`, an `https://` URL, or a path). Checks read patterns from the versioned `src/abom/rules.json` rather than from copies in the checker.
 
-Set `ABOM_HOME` to override `~/.abom`. The public `core` trust root is the remote catalog when this client understands it, and the packaged catalog otherwise. Register private overlays with `abom tap add`, drop JSON into `$ABOM_HOME/catalogs/*.json`, or set `ABOM_EXTRA_CATALOGS` to a path list (`os.pathsep` separated). Later sources override earlier names. `ABOM_CATALOG` still replaces the whole merge for tests. Receipts keep `previous_commit` and a short `history` list for rollbacks.
+Set `ABOM_HOME` to override `~/.abom`. The public `core` trust root is the remote catalog when this client can verify its Ed25519 signature, and the packaged catalog otherwise. The stdio MCP server in `mcp/server.py` lists read-only tools unless `ABOM_MCP_WRITE=1`. Write tools stay inside the current workspace. Register private overlays with `abom tap add`, drop JSON into `$ABOM_HOME/catalogs/*.json`, or set `ABOM_EXTRA_CATALOGS` to a path list (`os.pathsep` separated). Later sources override earlier names. `ABOM_CATALOG` still replaces the whole merge for tests. Receipts keep `previous_commit` and a short `history` list for rollbacks.

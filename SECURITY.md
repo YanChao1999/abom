@@ -39,8 +39,15 @@ A scan finding is not an advisory by itself. After triage:
 2. Append the advisory to `src/abom/advisories.json`
 3. Merge to `main` so GitHub Pages republishes `advisories.json`
 
-Clients refresh that https feed by default. `abom check`, `abom install`,
-`abom upgrade`, and `abom rollback` then refuse the affected material.
+Clients refresh that https feed by default only after the detached
+Ed25519 signature in `advisories.json.sig` verifies with the `cryptography`
+library against `src/abom/catalog.pub`. An unsigned or tampered feed is
+ignored. `abom check`, `abom install`, `abom upgrade`, and `abom rollback`
+then refuse the affected material.
+
+The Pages workflow signs `recipes.json` and `advisories.json` with the
+repository secret `ABOM_SIGNING_KEY`. Keep the seed out of git. The matching
+public key is committed as `src/abom/catalog.pub`.
 
 ## Recipe pull requests
 

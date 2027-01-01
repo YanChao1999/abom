@@ -5,7 +5,7 @@ description: Install, check, use, sync, update, upgrade, lock, roll back, and ta
 
 # abom
 
-abom is the agent bill of materials manager. Recipes are published from `src/abom/recipes.json` to `https://yanchao1999.github.io/abom/recipes.json`. Installed clients refresh that catalog when the schema is `abom.catalog/v1` and the entry parses; a failed refresh or an entry this client cannot parse keeps the packaged recipe. Install by recipe name. The git URL stays in the catalog.
+abom is the agent bill of materials manager. Recipes are published from `src/abom/recipes.json` to `https://yanchao1999.github.io/abom/recipes.json`. Installed clients refresh that catalog when the detached Ed25519 signature verifies, the schema is `abom.catalog/v1`, and the entry parses; a missing signature, failed refresh, or an entry this client cannot parse keeps the packaged recipe. Install by recipe name. The git URL stays in the catalog.
 
 ## When to use
 
@@ -70,4 +70,4 @@ Install this package from GitHub with `pip install git+https://github.com/YanCha
 ## This repo
 
 - `abom-skill` is this skill (`skills/abom`).
-- `abom-mcp` is the stdio MCP server (`mcp/server.py`). Launch it with `python mcp/server.py`. It exposes list, show, check, install, use, update, upgrade, sync, tap, rollback, search, link, and remove.
+- `abom-mcp` is the stdio MCP server (`mcp/server.py`). Launch it with `python mcp/server.py`. By default it exposes list, show, check, search, audit, and tap listing. Set `ABOM_MCP_WRITE=1` to allow install, use, update, upgrade, sync, tap edits, rollback, link, and remove, and keep those targets inside the current workspace.

@@ -1111,7 +1111,7 @@ def cmd_update() -> list[str]:
     try:
         lines = [refresh_core_catalog(), refresh_advisory_feed()]
         taps = update_taps()
-    except (RecipeError, TapError) as exc:
+    except (RecipeError, AdvisoryError, TapError) as exc:
         raise AbomError(str(exc)) from exc
     lines.extend(line for line in taps if line != "no remote taps to update")
     return lines

@@ -11,6 +11,8 @@ on:
       - "src/abom/rules.json"
       - "src/abom/advisories.json"
       - "src/abom/advisory.py"
+      - "src/abom/trust.py"
+      - "src/abom/catalog.pub"
 
 jobs:
   pull-check:
@@ -23,6 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: pip install .
       - name: Fetch the base branch
         run: git fetch origin "${{ github.base_ref }}"
       - name: Validate added and updated recipes
@@ -43,6 +46,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: pip install .
       - name: Fetch the base branch
         run: git fetch origin "${{ github.base_ref }}"
       - name: Install Copilot CLI

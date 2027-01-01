@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -15,6 +16,7 @@ SITE = ROOT / "site"
 HOME = "https://yanchao1999.github.io/abom/"
 REPO = "https://github.com/YanChao1999/abom"
 FEED = f"{HOME}advisories.json"
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
 COMMANDS = [
     (
@@ -58,8 +60,28 @@ COMMANDS = [
 ]
 
 
+def _require_pinned_core(catalog: dict) -> None:
+    recipes = catalog.get("recipes")
+    if not isinstance(recipes, list) or not recipes:
+        raise SystemExit("recipes.json must contain a recipes list")
+    for recipe in recipes:
+        if not isinstance(recipe, dict):
+            raise SystemExit("recipes.json contains a non-object recipe")
+        name = recipe.get("name") or "<unnamed>"
+        source = recipe.get("source")
+        if not isinstance(source, dict):
+            raise SystemExit(f"recipe '{name}' is missing a source object")
+        git = str(source.get("git") or "")
+        ref = str(source.get("ref") or "")
+        if not git.lower().startswith("https://"):
+            raise SystemExit(f"recipe '{name}' core git url must be https")
+        if not _COMMIT.fullmatch(ref):
+            raise SystemExit(f"recipe '{name}' core source.ref must be a 40-character commit pin")
+
+
 def main() -> None:
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    _require_pinned_core(catalog)
     advisories = json.loads(ADVISORIES.read_text(encoding="utf-8"))
     recipes = sorted(catalog["recipes"], key=lambda recipe: recipe["name"])
     advisory_entries = advisories.get("advisories") or []

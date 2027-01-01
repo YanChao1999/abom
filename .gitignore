@@ -211,6 +211,9 @@ tempCodeRunnerFile.py
 # PyPI configuration file
 .pypirc
 
+# Catalog signing seed. Never commit this file.
+.abom-signing-key
+
 # Marimo
 marimo/_static/
 marimo/_lsp/

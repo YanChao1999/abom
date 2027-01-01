@@ -8,6 +8,7 @@ object per line or a Content-Length frame. Logs go to stderr.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -42,9 +43,18 @@ from abom.cli import (
     cmd_upgrade,
     cmd_use,
 )
+from abom.project import ProjectError, find_workspace
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "abom"
+_READ_TOOLS = {
+    "list_recipes",
+    "show_recipe",
+    "check_recipe",
+    "search_installed",
+    "audit_lock",
+    "list_taps",
+}
 
 _TOOLS: list[dict[str, Any]] = [
     {
@@ -320,7 +330,7 @@ def handle_message(message: dict[str, Any]) -> dict[str, Any] | None:
     if method == "ping":
         return _result(msg_id, {})
     if method == "tools/list":
-        return _result(msg_id, {"tools": _TOOLS})
+        return _result(msg_id, {"tools": _visible_tools()})
     if method == "tools/call":
         return _result(msg_id, _call_tool(params))
     return _error(msg_id, -32601, f"method not found: {method}")
@@ -331,6 +341,8 @@ def _call_tool(params: dict[str, Any]) -> dict[str, Any]:
     arguments = params.get("arguments") or {}
     if not isinstance(name, str) or not isinstance(arguments, dict):
         return _tool_error("tools/call requires a tool name and arguments object")
+    if name not in _READ_TOOLS and not _write_enabled():
+        return _tool_error("MCP write tools are disabled; set ABOM_MCP_WRITE=1")
     try:
         text = _dispatch(name, arguments)
     except AbomError as exc:
@@ -353,17 +365,20 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         agent = arguments.get("agent")
         return cmd_install_recipe(
             _required(arguments, "name"),
-            use_target=use_target if isinstance(use_target, str) else None,
+            use_target=_workspace_target(use_target if isinstance(use_target, str) else None),
             agent=agent if isinstance(agent, str) else None,
-            workspace=workspace if isinstance(workspace, str) else None,
+            workspace=_workspace_target(workspace if isinstance(workspace, str) else None),
         )
     if name == "search_installed":
         found = cmd_search(arguments.get("query"))
         return "\n".join(found)
     if name == "link_tool":
+        target = _workspace_target(_required(arguments, "target_repo"))
+        if target is None:
+            raise AbomError("target repository is required")
         return cmd_link(
             _required(arguments, "name"),
-            _required(arguments, "target_repo"),
+            target,
             arguments.get("link_name"),
         )
     if name == "init_project":
@@ -387,16 +402,16 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         workspace = arguments.get("workspace")
         return cmd_use(
             _required(arguments, "name"),
-            target if isinstance(target, str) else None,
+            _workspace_target(target if isinstance(target, str) else None),
             agent=agent if isinstance(agent, str) else None,
             link_name=arguments.get("link_name"),
-            workspace=workspace if isinstance(workspace, str) else None,
+            workspace=_workspace_target(workspace if isinstance(workspace, str) else None),
         )
     if name == "unuse_tool":
         target = arguments.get("target_repo")
         return cmd_unuse(
             _required(arguments, "name"),
-            target if isinstance(target, str) else None,
+            _workspace_target(target if isinstance(target, str) else None),
         )
     if name == "update_catalog":
         return "\n".join(cmd_update())
@@ -436,6 +451,29 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
     if name == "remove_tool":
         return cmd_remove(_required(arguments, "name"))
     raise AbomError(f"unknown tool '{name}'")
+
+
+def _write_enabled() -> bool:
+    return os.environ.get("ABOM_MCP_WRITE", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _visible_tools() -> list[dict[str, Any]]:
+    if _write_enabled():
+        return _TOOLS
+    return [tool for tool in _TOOLS if tool["name"] in _READ_TOOLS]
+
+
+def _workspace_target(target: str | None) -> str | None:
+    if target is None or not str(target).strip():
+        return None
+    try:
+        workspace = find_workspace().resolve()
+    except ProjectError as exc:
+        raise AbomError(str(exc)) from exc
+    resolved = Path(target).expanduser().resolve(strict=False)
+    if resolved != workspace and workspace not in resolved.parents:
+        raise AbomError(f"MCP target '{resolved}' is outside the current workspace")
+    return str(resolved)
 
 
 def _required(arguments: dict[str, Any], key: str) -> str:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -7,7 +8,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
-from abom.net import FetchError, fetch_https_text
+from abom.trust import TrustError, fetch_verified_text, public_key_for_env
 
 SCHEMA = "abom.catalog/v1"
 DEFAULT_CATALOG_URL = "https://yanchao1999.github.io/abom/recipes.json"
@@ -210,6 +211,21 @@ def _cache_is_catalog(path: Path) -> bool:
     )
 
 
+def _cache_digest_path(cache: Path) -> Path:
+    return cache.with_suffix(".sha256")
+
+
+def _cache_is_verified(cache: Path) -> bool:
+    if not _cache_is_catalog(cache):
+        return False
+    try:
+        expected = _cache_digest_path(cache).read_text(encoding="utf-8").strip()
+        actual = hashlib.sha256(cache.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return bool(expected) and expected == actual
+
+
 def _cache_is_fresh(cache: Path, marker: Path, url: str) -> bool:
     ttl = _catalog_ttl()
     if ttl == 0:
@@ -219,7 +235,7 @@ def _cache_is_fresh(cache: Path, marker: Path, url: str) -> bool:
         age = time.time() - cache.stat().st_mtime
     except OSError:
         return False
-    return recorded == url and age >= 0 and age < ttl and _cache_is_catalog(cache)
+    return recorded == url and age >= 0 and age < ttl and _cache_is_verified(cache)
 
 
 def _write_cache(cache: Path, marker: Path, url: str, text: str) -> None:
@@ -228,12 +244,17 @@ def _write_cache(cache: Path, marker: Path, url: str, text: str) -> None:
     temporary.write_text(text, encoding="utf-8")
     temporary.replace(cache)
     marker.write_text(url + "\n", encoding="utf-8")
+    digest = hashlib.sha256(cache.read_bytes()).hexdigest()
+    _cache_digest_path(cache).write_text(digest + "\n", encoding="utf-8")
 
 
 def _fetch_catalog_text(url: str) -> str:
     try:
-        return fetch_https_text(url, timeout=_CATALOG_TIMEOUT, user_agent="abom-catalog/1")
-    except FetchError as exc:
+        public = public_key_for_env("ABOM_CATALOG_PUBKEY")
+        return fetch_verified_text(
+            url, timeout=_CATALOG_TIMEOUT, user_agent="abom-catalog/1", public=public
+        )
+    except TrustError as exc:
         raise RecipeError(f"could not fetch recipe catalog '{url}': {exc}") from exc
 
 
@@ -262,7 +283,7 @@ def _resolve_remote_core(url: str) -> Path:
     try:
         remote_text = _fetch_catalog_text(url)
     except RecipeError:
-        if _cache_is_catalog(cache) and _cache_url(marker) == url:
+        if _cache_is_verified(cache) and _cache_url(marker) == url:
             return cache
         return bundled_catalog_path()
     try:
@@ -271,7 +292,7 @@ def _resolve_remote_core(url: str) -> Path:
     except (OSError, RecipeError):
         resolved = None
     if resolved is None:
-        if _cache_is_catalog(cache) and _cache_url(marker) == url:
+        if _cache_is_verified(cache) and _cache_url(marker) == url:
             return cache
         return bundled_catalog_path()
     _write_cache(cache, marker, url, resolved)
