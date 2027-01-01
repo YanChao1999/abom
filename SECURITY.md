@@ -39,8 +39,8 @@ A scan finding is not an advisory by itself. After triage:
 2. Append the advisory to `src/abom/advisories.json`
 3. Merge to `main` so GitHub Pages republishes `advisories.json`
 
-`abom check`, `abom install`, `abom upgrade`, and `abom rollback` then refuse
-the affected material.
+Clients refresh that https feed by default. `abom check`, `abom install`,
+`abom upgrade`, and `abom rollback` then refuse the affected material.
 
 ## Recipe pull requests
 

@@ -6,10 +6,11 @@ import hashlib
 import json
 import os
 import re
-import urllib.error
-import urllib.request
+import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from abom.net import FetchError, fetch_https_text
 
 ADVISORIES_SCHEMA = "abom.advisories/v1"
 RULES_SCHEMA = "abom.rules/v1"
@@ -18,6 +19,8 @@ ID_RE = re.compile(r"^ABOM-\d{4}-\d{4,}$")
 SEVERITIES = ("critical", "high", "medium", "low")
 URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 DEFAULT_FEED_URL = "https://yanchao1999.github.io/abom/advisories.json"
+_FEED_TIMEOUT = 5
+_DEFAULT_FEED_TTL = 3600.0
 
 
 class AdvisoryError(Exception):
@@ -75,15 +78,37 @@ def bundled_rules_path() -> Path:
     return Path(__file__).resolve().parent / "rules.json"
 
 
+def _abom_home() -> Path:
+    root = os.environ.get("ABOM_HOME")
+    return Path(root).expanduser() if root else Path.home() / ".abom"
+
+
+def advisories_url() -> str | None:
+    """HTTPS advisory feed to refresh, or None when remote refresh is off."""
+    if "ABOM_ADVISORIES" in os.environ:
+        raw = os.environ["ABOM_ADVISORIES"].strip()
+        if not raw:
+            return None
+        if raw.lower().startswith("https://"):
+            return raw
+        if URL_RE.match(raw):
+            raise AdvisoryError("ABOM_ADVISORIES must be an https URL or a filesystem path")
+        return None
+    return DEFAULT_FEED_URL
+
+
 def advisories_path() -> Path | str:
-    """Primary advisory source: path, URL, or bundled file."""
-    override = os.environ.get("ABOM_ADVISORIES")
-    if override:
-        cleaned = override.strip()
-        if URL_RE.match(cleaned):
-            return cleaned
-        return Path(cleaned).expanduser()
-    return bundled_advisories_path()
+    """Primary advisory source: path, URL, cached remote feed, or bundled file."""
+    if "ABOM_ADVISORIES" in os.environ:
+        raw = os.environ["ABOM_ADVISORIES"].strip()
+        if not raw:
+            return bundled_advisories_path()
+        if raw.lower().startswith("https://"):
+            return _resolve_remote_feed(raw)
+        if URL_RE.match(raw):
+            raise AdvisoryError("ABOM_ADVISORIES must be an https URL or a filesystem path")
+        return Path(raw).expanduser()
+    return _resolve_remote_feed(DEFAULT_FEED_URL)
 
 
 def advisory_extra_sources() -> list[str | Path]:
@@ -94,6 +119,8 @@ def advisory_extra_sources() -> list[str | Path]:
         if not part:
             continue
         if URL_RE.match(part):
+            if not part.lower().startswith("https://"):
+                raise AdvisoryError(f"advisory url must be https: {part}")
             sources.append(part)
         else:
             sources.append(Path(part).expanduser())
@@ -180,13 +207,13 @@ def _rule_from_mapping(data: dict) -> Rule:
 
 
 def read_advisories_text(source: str | Path) -> tuple[str, str]:
-    """Return (text, label) for a path or http(s) URL."""
+    """Return (text, label) for a path or https URL."""
     if isinstance(source, str) and URL_RE.match(source):
-        request = urllib.request.Request(source, headers={"User-Agent": "abom-advisories/1"})
+        if not source.lower().startswith("https://"):
+            raise AdvisoryError(f"advisory url must be https: {source}")
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                body = response.read().decode("utf-8")
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            body = fetch_https_text(source, timeout=_FEED_TIMEOUT, user_agent="abom-advisories/1")
+        except FetchError as exc:
             raise AdvisoryError(f"could not fetch advisories '{source}': {exc}") from exc
         return body, source
     path = Path(source)
@@ -198,12 +225,89 @@ def read_advisories_text(source: str | Path) -> tuple[str, str]:
 
 def advisory_sources() -> list[str | Path]:
     """Default feed order. ABOM_ADVISORIES replaces the bundled file; extras overlay it."""
-    if os.environ.get("ABOM_ADVISORIES"):
-        sources: list[str | Path] = [advisories_path()]
-    else:
-        sources = [bundled_advisories_path()]
+    sources: list[str | Path] = [advisories_path()]
     sources.extend(advisory_extra_sources())
     return sources
+
+
+def _feed_ttl() -> float:
+    raw = os.environ.get(
+        "ABOM_ADVISORIES_TTL", os.environ.get("ABOM_CATALOG_TTL", str(int(_DEFAULT_FEED_TTL)))
+    )
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return _DEFAULT_FEED_TTL
+
+
+def _feed_cache_paths() -> tuple[Path, Path]:
+    cache = _abom_home() / "catalog-cache" / "advisories.json"
+    return cache, cache.with_suffix(".url")
+
+
+def _feed_cache_is_usable(path: Path) -> bool:
+    try:
+        parse_advisories(path.read_text(encoding="utf-8"), str(path))
+    except (OSError, AdvisoryError, UnicodeError):
+        return False
+    return True
+
+
+def _feed_cache_is_fresh(cache: Path, marker: Path, url: str) -> bool:
+    ttl = _feed_ttl()
+    if ttl == 0:
+        return False
+    try:
+        recorded = marker.read_text(encoding="utf-8").strip()
+        age = time.time() - cache.stat().st_mtime
+    except OSError:
+        return False
+    return recorded == url and age >= 0 and age < ttl and _feed_cache_is_usable(cache)
+
+
+def _write_feed_cache(cache: Path, marker: Path, url: str, text: str) -> None:
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    temporary = cache.with_suffix(".json.tmp")
+    temporary.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+    temporary.replace(cache)
+    marker.write_text(url + "\n", encoding="utf-8")
+
+
+def _resolve_remote_feed(url: str) -> Path:
+    cache, marker = _feed_cache_paths()
+    if _feed_cache_is_fresh(cache, marker, url):
+        return cache
+    try:
+        remote_text = fetch_https_text(url, timeout=_FEED_TIMEOUT, user_agent="abom-advisories/1")
+        parse_advisories(remote_text, url)
+    except (FetchError, AdvisoryError):
+        if _feed_cache_is_usable(cache):
+            try:
+                recorded = marker.read_text(encoding="utf-8").strip()
+            except OSError:
+                recorded = ""
+            if recorded == url:
+                return cache
+        return bundled_advisories_path()
+    _write_feed_cache(cache, marker, url, remote_text)
+    return cache
+
+
+def refresh_advisory_feed() -> str:
+    """Fetch the remote advisory feed immediately, ignoring the cache TTL."""
+    url = advisories_url()
+    if url is None:
+        text = bundled_advisories_path().read_text(encoding="utf-8")
+        count = len(parse_advisories(text, "bundled"))
+        return f"advisories  packaged  {count} records"
+    cache, marker = _feed_cache_paths()
+    try:
+        remote_text = fetch_https_text(url, timeout=_FEED_TIMEOUT, user_agent="abom-advisories/1")
+        records = parse_advisories(remote_text, url)
+    except FetchError as exc:
+        raise AdvisoryError(str(exc)) from exc
+    _write_feed_cache(cache, marker, url, remote_text)
+    return f"updated advisories  {url}  {len(records)} records"
 
 
 def advisory_feed_digest(extra: list[str | Path] | None = None) -> str:

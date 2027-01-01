@@ -7,7 +7,7 @@
       "rules_version": "1.2.0",
       "advisory_digest": "d392eb0f48bb465ac6d2c3afd407cbc2c298d386812ae814ca62c15027b40a59",
       "git": "https://github.com/YanChao1999/abom.git",
-      "ref": "main",
+      "ref": "ae794a4c20dca768dc4f1ee388f0d8621543f48b",
       "path": "skills/abom",
       "kind": "skill"
     }

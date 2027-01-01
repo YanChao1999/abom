@@ -4,10 +4,10 @@ import json
 import os
 import re
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+
+from abom.net import FetchError, fetch_https_text
 
 SCHEMA = "abom.catalog/v1"
 DEFAULT_CATALOG_URL = "https://yanchao1999.github.io/abom/recipes.json"
@@ -15,6 +15,8 @@ _CATALOG_TIMEOUT = 5
 _DEFAULT_CATALOG_TTL = 3600.0
 KINDS = ("skill", "prompt", "mcp", "package")
 NAME_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 ALLOWED_LICENSES = frozenset(
     {
         "MIT",
@@ -128,17 +130,18 @@ def load_catalog(path: Path | None = None) -> dict[str, Recipe]:
         return _load_one_catalog(path)
     merged: dict[str, Recipe] = {}
     for tap_name, catalog_file in catalog_sources():
-        for name, recipe in _load_one_catalog(catalog_file).items():
+        core = tap_name == "core"
+        for name, recipe in _load_one_catalog(catalog_file, core=core).items():
             merged[name] = replace(recipe, catalog=str(catalog_file), tap=tap_name)
     return merged
 
 
-def _load_one_catalog(catalog_file: Path) -> dict[str, Recipe]:
+def _load_one_catalog(catalog_file: Path, *, core: bool = False) -> dict[str, Recipe]:
     try:
         text = catalog_file.read_text(encoding="utf-8")
     except OSError as exc:
         raise RecipeError(f"could not read recipe catalog '{catalog_file}': {exc}") from exc
-    recipes, _entries = parse_catalog(text, str(catalog_file))
+    recipes, _entries = parse_catalog(text, str(catalog_file), core=core)
     return recipes
 
 
@@ -157,14 +160,14 @@ def compatible_catalog_text(remote_text: str, bundled_text: str) -> str | None:
     recipes = remote.get("recipes")
     if not isinstance(recipes, list):
         return None
-    _bundled, bundled_raw = parse_catalog(bundled_text, "bundled")
+    _bundled, bundled_raw = parse_catalog(bundled_text, "bundled", core=True)
     selected: dict[str, dict] = {}
     order: list[str] = []
     for entry in recipes:
         if not isinstance(entry, dict):
             continue
         try:
-            recipe = recipe_from_mapping(entry)
+            recipe = recipe_from_mapping(entry, core=True)
         except RecipeError:
             name = entry.get("name")
             if not isinstance(name, str) or name in selected:
@@ -228,11 +231,9 @@ def _write_cache(cache: Path, marker: Path, url: str, text: str) -> None:
 
 
 def _fetch_catalog_text(url: str) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": "abom-catalog/1"})
     try:
-        with urllib.request.urlopen(request, timeout=_CATALOG_TIMEOUT) as response:
-            return response.read().decode("utf-8")
-    except (urllib.error.URLError, TimeoutError, OSError, UnicodeError) as exc:
+        return fetch_https_text(url, timeout=_CATALOG_TIMEOUT, user_agent="abom-catalog/1")
+    except FetchError as exc:
         raise RecipeError(f"could not fetch recipe catalog '{url}': {exc}") from exc
 
 
@@ -284,7 +285,9 @@ def _cache_url(marker: Path) -> str | None:
         return None
 
 
-def parse_catalog(text: str, label: str = "catalog") -> tuple[dict[str, Recipe], dict[str, dict]]:
+def parse_catalog(
+    text: str, label: str = "catalog", *, core: bool = False
+) -> tuple[dict[str, Recipe], dict[str, dict]]:
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -303,7 +306,7 @@ def parse_catalog(text: str, label: str = "catalog") -> tuple[dict[str, Recipe],
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             raise RecipeError(f"recipe catalog entry {index} must be an object")
-        recipe = recipe_from_mapping(entry)
+        recipe = recipe_from_mapping(entry, core=core)
         if recipe.name in found:
             raise RecipeError(f"duplicate recipe '{recipe.name}' in {label}")
         found[recipe.name] = recipe
@@ -313,10 +316,10 @@ def parse_catalog(text: str, label: str = "catalog") -> tuple[dict[str, Recipe],
 
 def recipe_changes(base_text: str | None, head_text: str) -> list[tuple[str, Recipe]]:
     """Return added or updated recipes. Both catalogs must validate when present."""
-    head, head_entries = parse_catalog(head_text, "head")
+    head, head_entries = parse_catalog(head_text, "head", core=True)
     base_entries: dict[str, dict] = {}
     if base_text is not None and base_text.strip():
-        _base, base_entries = parse_catalog(base_text, "base")
+        _base, base_entries = parse_catalog(base_text, "base", core=False)
     changes: list[tuple[str, Recipe]] = []
     for name, recipe in sorted(head.items()):
         previous = base_entries.get(name)
@@ -347,7 +350,7 @@ def iter_recipes(query: str | None = None, path: Path | None = None) -> list[Rec
     return sorted(recipes, key=lambda recipe: recipe.name)
 
 
-def recipe_from_mapping(data: dict) -> Recipe:
+def recipe_from_mapping(data: dict, *, core: bool = False) -> Recipe:
     name = _required_string(data, "name", "recipe")
     if not NAME_RE.fullmatch(name):
         raise RecipeError(
@@ -367,6 +370,9 @@ def recipe_from_mapping(data: dict) -> Recipe:
     ref = source.get("ref", "main")
     if not isinstance(ref, str) or not ref.strip():
         raise RecipeError(f"recipe '{name}' source.ref must be a non-empty string")
+    ref = validate_git_ref(ref.strip(), recipe_name=name)
+    if core:
+        validate_core_source(git, ref, name)
 
     raw_path = source.get("path")
     subpath: str | None
@@ -407,6 +413,36 @@ def license_terms(expression: str) -> tuple[str, tuple[str, ...]]:
     if " AND " in expression:
         return "AND", tuple(re.split(r"\s+AND\s+", expression))
     return "SINGLE", (expression,)
+
+
+def validate_tool_name(name: str, *, label: str = "name") -> str:
+    cleaned = name.strip()
+    if not NAME_RE.fullmatch(cleaned):
+        raise RecipeError(
+            f"{label} '{name}' must be lowercase letters, numbers, and . _ - separators"
+        )
+    return cleaned
+
+
+def is_commit_ref(ref: str) -> bool:
+    return bool(COMMIT_RE.fullmatch(ref.lower()))
+
+
+def validate_git_ref(ref: str, *, recipe_name: str = "recipe") -> str:
+    cleaned = ref.strip()
+    if not cleaned or cleaned.startswith("-") or ".." in cleaned or not REF_RE.fullmatch(cleaned):
+        raise RecipeError(f"recipe '{recipe_name}' source.ref is not a safe git ref")
+    return cleaned.lower() if is_commit_ref(cleaned) else cleaned
+
+
+def validate_core_source(git: str, ref: str, recipe_name: str) -> None:
+    """Public core recipes must use https clones and a full commit pin."""
+    if not git.lower().startswith("https://"):
+        raise RecipeError(f"recipe '{recipe_name}' core git url must be https")
+    if not is_commit_ref(ref):
+        raise RecipeError(
+            f"recipe '{recipe_name}' core source.ref must be a 40-character commit pin"
+        )
 
 
 def validate_git_url(url: str) -> None:
@@ -454,6 +490,10 @@ def _required_string(data: dict, key: str, recipe_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise RecipeError(f"recipe '{recipe_name}' is missing {key}")
     return value.strip()
+
+
+def clean_subpath(path: str, recipe_name: str) -> str:
+    return _clean_subpath(path, recipe_name)
 
 
 def _clean_subpath(path: str, recipe_name: str) -> str:

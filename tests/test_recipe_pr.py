@@ -19,7 +19,11 @@ def _entry(name: str, *, license_id: str = "MIT") -> dict:
         "description": "Example skill.",
         "homepage": "https://example.com",
         "license": license_id,
-        "source": {"git": "https://example.com/skill.git", "ref": "main", "path": "skills/demo"},
+        "source": {
+            "git": "https://example.com/skill.git",
+            "ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "path": "skills/demo",
+        },
     }
 
 

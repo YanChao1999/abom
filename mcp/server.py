@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+_MAX_FRAME_BYTES = 1_000_000
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
@@ -48,7 +49,7 @@ SERVER_NAME = "abom"
 _TOOLS: list[dict[str, Any]] = [
     {
         "name": "update_catalog",
-        "description": "Refresh the remote recipe catalog and private taps. Does not upgrade installed checkouts.",
+        "description": "Refresh the remote recipe catalog, advisory feed, and private taps. Does not upgrade installed checkouts.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -462,6 +463,8 @@ def read_message(stream: Any) -> dict[str, Any] | None:
         return None
     if line.lower().startswith(b"content-length:"):
         length = int(line.split(b":", 1)[1].strip())
+        if length < 0 or length > _MAX_FRAME_BYTES:
+            raise json.JSONDecodeError("frame too large", "", 0)
         while True:
             header = stream.readline()
             if header in (b"\n", b"\r\n", b""):

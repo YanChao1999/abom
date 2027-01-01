@@ -53,13 +53,13 @@ Append one object to the `recipes` list. The name is `<publisher>-<material>` an
   "license": "MIT",
   "source": {
     "git": "https://github.com/YanChao1999/abom.git",
-    "ref": "main",
+    "ref": "0123456789abcdef0123456789abcdef01234567",
     "path": "skills/abom"
   }
 }
 ```
 
-`kind` is `skill`, `prompt`, `mcp`, or `package`. `source.path` is the file or directory inside the clone that `abom link` points at.
+`kind` is `skill`, `prompt`, `mcp`, or `package`. Public core recipes pin `source.ref` to a 40-character commit and use an `https` clone URL. `source.path` is the file or directory inside the clone that `abom link` points at.
 
 ## Checks
 

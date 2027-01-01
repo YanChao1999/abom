@@ -3,11 +3,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import replace
 from pathlib import Path
 
 from abom.advisory import (
@@ -18,6 +18,7 @@ from abom.advisory import (
     load_advisories,
     load_rules_version,
     match_advisories,
+    refresh_advisory_feed,
 )
 from abom.check import format_report, inspect_checkout, inspect_material, report_to_dict
 from abom.lockfile import (
@@ -53,11 +54,14 @@ from abom.recipe import (
     catalog_url,
     format_recipe,
     format_recipe_line,
+    is_commit_ref,
     iter_recipes,
     load_recipe,
     private_catalogs_dir,
     refresh_core_catalog,
+    validate_git_ref,
     validate_git_url,
+    validate_tool_name,
 )
 from abom.taps import TapError, add_tap, load_tap_entries, remove_tap, update_taps
 from abom.wire import (
@@ -91,9 +95,15 @@ def tools_dir() -> Path:
 
 def checkout_path(name: str, commit: str) -> Path:
     """Content-addressed checkout. Two commits of one recipe do not share a tree."""
+    try:
+        safe_name = validate_tool_name(name)
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
     if not commit or commit in {".", ".."} or "/" in commit or "\\" in commit:
         raise AbomError(f"invalid commit '{commit}'")
-    return abom_home() / "store" / name / commit
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
+        raise AbomError(f"invalid commit '{commit}'")
+    return abom_home() / "store" / safe_name / commit.lower()
 
 
 def receipts_dir() -> Path:
@@ -103,7 +113,11 @@ def receipts_dir() -> Path:
 
 
 def receipt_path(name: str) -> Path:
-    return abom_home() / "receipts" / f"{name}.json"
+    try:
+        safe_name = validate_tool_name(name)
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
+    return abom_home() / "receipts" / f"{safe_name}.json"
 
 
 def run_git(args: list[str], cwd: Path | None = None) -> None:
@@ -152,6 +166,7 @@ def _git_safety_args() -> list[str]:
 
 def cmd_install(name: str, git_url: str) -> str:
     try:
+        name = validate_tool_name(name)
         validate_git_url(git_url)
     except RecipeError as exc:
         raise AbomError(str(exc)) from exc
@@ -313,16 +328,15 @@ def _lock_entry(receipt: dict, digest: str, lock_path: Path) -> dict:
 def _recipe_for_lock_entry(name: str, entry: dict) -> Recipe:
     recipe = _load_recipe(name)
     git = entry.get("git")
-    if not isinstance(git, str) or not git.strip():
-        return recipe
+    if isinstance(git, str) and git.strip() and git.strip() != recipe.git:
+        raise AbomError(f"lock git for '{name}' does not match the catalog")
     ref = entry.get("ref")
+    if isinstance(ref, str) and ref.strip() and ref.strip() != recipe.ref:
+        raise AbomError(f"lock ref for '{name}' does not match the catalog")
     path = entry.get("path")
-    return replace(
-        recipe,
-        git=git.strip(),
-        ref=ref.strip() if isinstance(ref, str) and ref.strip() else recipe.ref,
-        path=path.strip() if isinstance(path, str) and path.strip() else recipe.path,
-    )
+    if isinstance(path, str) and path.strip() and path.strip() != (recipe.path or ""):
+        raise AbomError(f"lock path for '{name}' does not match the catalog")
+    return recipe
 
 
 def _publish_tree(recipe: Recipe, fresh: Path, policy: Policy | None) -> tuple[Path, str]:
@@ -512,6 +526,10 @@ def cmd_search(query: str | None) -> list[str]:
 
 
 def cmd_remove(name: str) -> str:
+    try:
+        name = validate_tool_name(name)
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
     destination = _active_link(name)
     if not destination.exists() and not destination.is_symlink():
         raise AbomError(f"tool '{name}' is not installed")
@@ -532,6 +550,12 @@ def cmd_remove(name: str) -> str:
 
 
 def cmd_link(name: str, target_repo: str, link_name: str | None) -> str:
+    try:
+        name = validate_tool_name(name)
+        if link_name is not None:
+            link_name = validate_tool_name(link_name, label="link name")
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
     source_entry = _active_link(name)
     if not source_entry.exists() and not source_entry.is_symlink():
         raise AbomError(f"tool '{name}' is not installed")
@@ -581,6 +605,12 @@ def cmd_use(
     except ProjectError as exc:
         raise AbomError(str(exc)) from exc
 
+    try:
+        name = validate_tool_name(name)
+        if link_name is not None:
+            link_name = validate_tool_name(link_name, label="link name")
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
     if commit:
         checkout = checkout_path(name, commit)
         if not checkout.exists():
@@ -589,9 +619,35 @@ def cmd_use(
         checkout = _checkout_for_use(name, target_root)
     receipt = _read_receipt(name)
     kind = (receipt or {}).get("kind")
+    recipe = None
     if not kind:
         recipe = _load_recipe(name)
         kind = recipe.kind
+    if recipe is None:
+        try:
+            recipe = _load_recipe(name)
+        except AbomError:
+            recipe = _recipe_from_receipt(receipt) if receipt else None
+    if recipe is not None:
+        wired_commit = commit or _checkout_commit(checkout)
+        report = inspect_material(
+            recipe, checkout, commit=wired_commit, policy=_policy_for(target_root)
+        )
+        if not report.ok:
+            raise AbomError(format_report(report))
+    lock_path = target_root / "abom.lock.json"
+    if lock_path.is_file():
+        try:
+            locked = read_lock(lock_path).get(name)
+        except LockError as exc:
+            raise AbomError(str(exc)) from exc
+        if locked and isinstance(locked.get("digest"), str) and locked["digest"]:
+            try:
+                actual = material_digest(_tree_material(checkout, (receipt or {}).get("path")))
+            except LockError as exc:
+                raise AbomError(str(exc)) from exc
+            if actual != locked["digest"]:
+                raise AbomError(f"{name}: digest mismatch (material changed since lock)")
     # Resolve so the project link targets store/<name>/<commit>, not the shared tools symlink.
     material = _material_root(name, checkout).resolve()
 
@@ -1051,9 +1107,9 @@ def cmd_tap_remove(name: str) -> str:
 
 
 def cmd_update() -> list[str]:
-    """Refresh the public catalog and remote taps. Does not upgrade installed checkouts."""
+    """Refresh the public catalog, advisory feed, and remote taps. Does not upgrade installed checkouts."""
     try:
-        lines = [refresh_core_catalog()]
+        lines = [refresh_core_catalog(), refresh_advisory_feed()]
         taps = update_taps()
     except (RecipeError, TapError) as exc:
         raise AbomError(str(exc)) from exc
@@ -1225,7 +1281,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write MCP config under the home directory",
     )
 
-    sub.add_parser("update", help="Refresh the remote recipe catalog and private taps")
+    sub.add_parser(
+        "update", help="Refresh the remote recipe catalog, advisory feed, and private taps"
+    )
     upgrade_parser = sub.add_parser(
         "upgrade", help="Move installed recipe checkouts to the recipe ref"
     )
@@ -1412,9 +1470,24 @@ def _inspect_named(name: str):
 
 
 def _clone_recipe(recipe: Recipe, destination: Path) -> None:
-    run_git(["clone", "--depth", "1", "--branch", recipe.ref, recipe.git, str(destination)])
-    if recipe.path is not None and not (destination / recipe.path).exists():
-        raise AbomError(f"recipe '{recipe.name}' path '{recipe.path}' was not found after clone")
+    try:
+        validate_git_url(recipe.git)
+        ref = validate_git_ref(recipe.ref, recipe_name=recipe.name)
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
+    if is_commit_ref(ref):
+        _clone_at_commit(recipe.git, ref, destination)
+    else:
+        run_git(["clone", "--depth", "1", "--branch", ref, recipe.git, str(destination)])
+    if recipe.path is not None:
+        material = (destination / recipe.path).resolve(strict=False)
+        root = destination.resolve(strict=False)
+        if material != root and root not in material.parents:
+            raise AbomError(f"recipe '{recipe.name}' path '{recipe.path}' leaves the checkout")
+        if not material.exists():
+            raise AbomError(
+                f"recipe '{recipe.name}' path '{recipe.path}' was not found after clone"
+            )
 
 
 def _clone_at_commit(git_url: str, commit: str, destination: Path) -> None:
@@ -1422,6 +1495,8 @@ def _clone_at_commit(git_url: str, commit: str, destination: Path) -> None:
         validate_git_url(git_url)
     except RecipeError as exc:
         raise AbomError(str(exc)) from exc
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
+        raise AbomError(f"invalid commit '{commit}'")
     destination.mkdir(parents=True, exist_ok=False)
     run_git(["init"], cwd=destination)
     run_git(["remote", "add", "origin", git_url], cwd=destination)

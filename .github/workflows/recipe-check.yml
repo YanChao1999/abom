@@ -8,6 +8,9 @@ on:
       - "scripts/copilot_recipe_review.py"
       - "src/abom/recipe.py"
       - "src/abom/check.py"
+      - "src/abom/rules.json"
+      - "src/abom/advisories.json"
+      - "src/abom/advisory.py"
 
 jobs:
   pull-check:

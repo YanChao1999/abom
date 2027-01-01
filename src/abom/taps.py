@@ -7,13 +7,20 @@ import os
 import re
 import shutil
 import subprocess
-import urllib.error
-import urllib.request
 from pathlib import Path
+
+from abom.net import FetchError, fetch_https_bytes
+from abom.recipe import (
+    RecipeError,
+    clean_subpath,
+    is_commit_ref,
+    validate_git_ref,
+    validate_git_url,
+)
 
 TAPS_SCHEMA = "abom.taps/v1"
 NAME_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
-URL_RE = re.compile(r"^https?://", re.IGNORECASE)
+URL_RE = re.compile(r"^https://", re.IGNORECASE)
 
 
 class TapError(Exception):
@@ -66,7 +73,7 @@ def load_tap_entries() -> list[dict]:
         elif kind == "url":
             url = entry.get("url")
             if not isinstance(url, str) or not URL_RE.match(url.strip()):
-                raise TapError(f"tap '{name}' needs an http(s) url")
+                raise TapError(f"tap '{name}' needs an https url")
             out.append({"name": name, "kind": "url", "url": url.strip()})
         elif kind == "git":
             git = entry.get("git")
@@ -78,13 +85,19 @@ def load_tap_entries() -> list[dict]:
                 raise TapError(f"tap '{name}' ref must be a non-empty string")
             if not isinstance(catalog_path, str) or not catalog_path.strip():
                 raise TapError(f"tap '{name}' path must be a non-empty string")
+            try:
+                validate_git_url(git.strip())
+                safe_ref = validate_git_ref(ref.strip(), recipe_name=name)
+                safe_path = clean_subpath(catalog_path.strip(), name)
+            except RecipeError as exc:
+                raise TapError(str(exc)) from exc
             out.append(
                 {
                     "name": name,
                     "kind": "git",
                     "git": git.strip(),
-                    "ref": ref.strip(),
-                    "path": catalog_path.strip(),
+                    "ref": safe_ref,
+                    "path": safe_path,
                 }
             )
         else:
@@ -126,7 +139,7 @@ def add_url_tap(name: str, url: str) -> str:
     _validate_name(name)
     cleaned = url.strip()
     if not URL_RE.match(cleaned):
-        raise TapError(f"tap url must be http(s): {url}")
+        raise TapError(f"tap url must be https: {url}")
     entries = load_tap_entries()
     for entry in entries:
         if entry["name"] == name:
@@ -143,12 +156,19 @@ def add_git_tap(name: str, git: str, *, ref: str = "main", path: str = "recipes.
     for entry in entries:
         if entry["name"] == name:
             raise TapError(f"tap '{name}' already exists")
+    git_url = git.strip()
+    try:
+        validate_git_url(git_url)
+        safe_ref = validate_git_ref(ref.strip() or "main", recipe_name=name)
+        safe_path = clean_subpath(path.strip() or "recipes.json", name)
+    except RecipeError as exc:
+        raise TapError(str(exc)) from exc
     entry = {
         "name": name,
         "kind": "git",
-        "git": git.strip(),
-        "ref": ref.strip() or "main",
-        "path": path.strip() or "recipes.json",
+        "git": git_url,
+        "ref": safe_ref,
+        "path": safe_path,
     }
     entries.append(entry)
     write_tap_entries(entries)
@@ -213,7 +233,14 @@ def resolve_tap_catalog(entry: dict, *, refresh: bool = False) -> Path:
                 shutil.rmtree(cache)
             cache.mkdir(parents=True, exist_ok=True)
             _clone_git(entry["git"], entry.get("ref") or "main", repo)
-        catalog = repo / relative
+        try:
+            relative = clean_subpath(relative, name)
+        except RecipeError as exc:
+            raise TapError(str(exc)) from exc
+        catalog = (repo / relative).resolve(strict=False)
+        repo_root = repo.resolve(strict=False)
+        if catalog != repo_root and repo_root not in catalog.parents:
+            raise TapError(f"tap '{name}' path '{relative}' leaves the clone")
         if not catalog.is_file():
             raise TapError(f"tap '{name}' path '{relative}' was not found in the clone")
         return catalog
@@ -246,11 +273,9 @@ def registered_tap_sources() -> list[tuple[str, Path]]:
 
 
 def _fetch_url(url: str, destination: Path) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": "abom-tap/1"})
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            body = response.read()
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        body = fetch_https_bytes(url, timeout=20, user_agent="abom-tap/1")
+    except FetchError as exc:
         raise TapError(f"could not fetch tap url '{url}': {exc}") from exc
     try:
         data = json.loads(body.decode("utf-8"))
@@ -261,27 +286,46 @@ def _fetch_url(url: str, destination: Path) -> None:
     destination.write_bytes(body if body.endswith(b"\n") else body + b"\n")
 
 
-def _clone_git(git_url: str, ref: str, destination: Path) -> None:
+def _git_safety_args() -> list[str]:
+    return [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "protocol.fd.allow=never",
+        "-c",
+        "protocol.file.allow=user",
+    ]
+
+
+def _run_git(args: list[str], cwd: Path | None = None) -> None:
     try:
         subprocess.run(
-            [
-                "git",
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "protocol.file.allow=user",
-                "clone",
-                "--depth",
-                "1",
-                "--branch",
-                ref,
-                git_url,
-                str(destination),
-            ],
+            ["git", *_git_safety_args(), *args],
+            cwd=cwd,
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
     except subprocess.CalledProcessError as exc:
         stderr = exc.stderr.decode("utf-8", errors="replace").strip()
-        raise TapError(stderr or f"git clone failed for '{git_url}'") from exc
+        raise TapError(stderr or f"git {' '.join(args)} failed") from exc
+
+
+def _clone_git(git_url: str, ref: str, destination: Path) -> None:
+    try:
+        validate_git_url(git_url)
+        safe_ref = validate_git_ref(ref, recipe_name="tap")
+    except RecipeError as exc:
+        raise TapError(str(exc)) from exc
+    if is_commit_ref(safe_ref):
+        destination.mkdir(parents=True, exist_ok=False)
+        _run_git(["init"], cwd=destination)
+        _run_git(["remote", "add", "origin", git_url], cwd=destination)
+        _run_git(["fetch", "--depth", "1", "origin", safe_ref], cwd=destination)
+        _run_git(["checkout", "--force", "FETCH_HEAD"], cwd=destination)
+        return
+    _run_git(["clone", "--depth", "1", "--branch", safe_ref, git_url, str(destination)])

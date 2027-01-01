@@ -21,9 +21,15 @@ REMOTE = "https://example.com/recipes.json"
 class _Response:
     def __init__(self, body: bytes) -> None:
         self._body = body
+        self.headers: dict[str, str] = {}
 
-    def read(self) -> bytes:
-        return self._body
+    def geturl(self) -> str:
+        return REMOTE
+
+    def read(self, size: int = -1) -> bytes:
+        if size < 0:
+            return self._body
+        return self._body[:size]
 
     def __enter__(self) -> _Response:
         return self
@@ -43,7 +49,7 @@ def _entry(
         "license": "MIT",
         "source": {
             "git": "https://example.com/remote.git",
-            "ref": "main",
+            "ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "path": "skills/demo",
         },
     }
@@ -68,7 +74,7 @@ def _use_remote(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, body: str, *, t
     monkeypatch.delenv("ABOM_CATALOG", raising=False)
     monkeypatch.setenv("ABOM_CATALOG_URL", REMOTE)
     monkeypatch.setenv("ABOM_CATALOG_TTL", ttl)
-    monkeypatch.setattr("abom.recipe.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
     return calls
 
 
@@ -82,7 +88,7 @@ def test_empty_catalog_url_stays_on_packaged_copy(
     def urlopen(*_args, **_kwargs):
         raise AssertionError("catalog refresh should stay offline")
 
-    monkeypatch.setattr("abom.recipe.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
     assert catalog_sources()[0] == ("core", bundled_catalog_path())
     assert cmd_tap_list()[0] == "core  bundled  public trust root"
 
@@ -143,7 +149,7 @@ def test_fetch_failure_keeps_packaged_catalog(
     def urlopen(*_args, **_kwargs):
         raise OSError("offline")
 
-    monkeypatch.setattr("abom.recipe.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
     assert "anthropics-skill-creator" in load_catalog()
 
 
@@ -162,7 +168,7 @@ def test_fetch_failure_reuses_cache_for_the_same_url(
     def urlopen(*_args, **_kwargs):
         raise OSError("offline")
 
-    monkeypatch.setattr("abom.recipe.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
     assert list(load_catalog()) == ["cached-skill"]
 
 
@@ -179,7 +185,7 @@ def test_fresh_cache_skips_the_network(monkeypatch: pytest.MonkeyPatch, tmp_path
     def urlopen(*_args, **_kwargs):
         raise AssertionError("fresh cache should skip the network")
 
-    monkeypatch.setattr("abom.recipe.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
     assert list(load_catalog()) == ["cached-skill"]
 
 
@@ -200,7 +206,8 @@ def test_update_refreshes_core_even_when_the_cache_is_fresh(
     calls = _use_remote(monkeypatch, tmp_path, body, ttl="3600")
 
     lines = cmd_update()
-    assert lines == [f"updated core  {REMOTE}  1 recipes"]
+    assert lines[0] == f"updated core  {REMOTE}  1 recipes"
+    assert lines[1].startswith("advisories  packaged  ")
     assert calls["n"] == 1
     assert list(load_catalog()) == ["remote-skill"]
 
@@ -215,7 +222,7 @@ def test_update_reports_the_packaged_catalog_when_remote_refresh_is_off(
     def urlopen(*_args, **_kwargs):
         raise AssertionError("packaged catalog should stay offline")
 
-    monkeypatch.setattr("abom.recipe.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
     line = refresh_core_catalog()
     assert line.startswith("core  packaged  ")
     assert line.endswith(" recipes")
@@ -229,7 +236,7 @@ def test_update_reports_a_fetch_failure(monkeypatch: pytest.MonkeyPatch, tmp_pat
     def urlopen(*_args, **_kwargs):
         raise OSError("offline")
 
-    monkeypatch.setattr("abom.recipe.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
     with pytest.raises(RecipeError, match="could not fetch"):
         refresh_core_catalog()
 

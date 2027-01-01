@@ -44,13 +44,13 @@ Trusted publishing uses the GitHub environments `testpypi` and `pypi`. On each i
 
 ## Recipes
 
-Add a material by appending an object to the `recipes` list in `src/abom/recipes.json`. Name it `<publisher>-<material>` so the source is visible in the name, then install by that name. Pushing `main` publishes the catalog on GitHub Pages. Clients refresh <https://yanchao1999.github.io/abom/recipes.json> (cached for one hour). `abom update` fetches it immediately. `ABOM_CATALOG_TTL=0` refreshes on every command. The document schema must stay `abom.catalog/v1`. Entries this client can parse replace the copy shipped in the package. An entry it cannot parse keeps the packaged recipe of the same name. A schema it does not know, or a failed download, keeps the last compatible cache, then the packaged catalog. Set `ABOM_CATALOG_URL` to another https catalog, or leave it empty to stay on the packaged copy.
+Add a material by appending an object to the `recipes` list in `src/abom/recipes.json`. Name it `<publisher>-<material>` so the source is visible in the name, then install by that name. Pushing `main` publishes the catalog on GitHub Pages. Clients refresh <https://yanchao1999.github.io/abom/recipes.json> and <https://yanchao1999.github.io/abom/advisories.json> (cached for one hour). `abom update` fetches both immediately. `ABOM_CATALOG_TTL=0` refreshes on every command. The document schema must stay `abom.catalog/v1`. Entries this client can parse replace the copy shipped in the package. An entry it cannot parse keeps the packaged recipe of the same name. A schema it does not know, or a failed download, keeps the last compatible cache, then the packaged catalog. Set `ABOM_CATALOG_URL` to another https catalog, or leave it empty to stay on the packaged copy.
 
 ```bash
 abom install anthropics-skill-creator
 ```
 
-`kind` is `skill`, `prompt`, `mcp`, or `package`. `source.git` is the clone URL. `source.ref` is a branch or tag (`main` when omitted). `source.path` is optional; when set, `abom link` points at that file or directory inside the checkout.
+`kind` is `skill`, `prompt`, `mcp`, or `package`. Public core recipes use an `https` clone URL and a 40-character commit pin in `source.ref`. Private taps may still use a branch or tag. `source.path` is optional; when set, `abom link` points at that file or directory inside the checkout.
 
 ```json
 {
@@ -61,7 +61,7 @@ abom install anthropics-skill-creator
   "license": "Apache-2.0",
   "source": {
     "git": "https://github.com/org/repo.git",
-    "ref": "main",
+    "ref": "0123456789abcdef0123456789abcdef01234567",
     "path": "path/inside/repo"
   }
 }
@@ -148,7 +148,7 @@ abom report anthropics-skill-creator
 
 Public feed (for subscribe): <https://yanchao1999.github.io/abom/advisories.json>
 
-Set `ABOM_ADVISORIES` to a path or `https://` URL to replace the feed, or `ABOM_ADVISORIES_EXTRA` (`os.pathsep` separated paths/URLs) to overlay additional advisories. The rejection rules are versioned in `src/abom/rules.json`. Bundled source is `src/abom/advisories.json`. To publish one, run `python scripts/next_advisory_id.py`, append an object with `id`, `severity`, `summary`, `description`, `published`, and `affected` (`recipe` and/or `git`, optional `commits` / `refs`, or `all_commits: true`), then merge to `main`. Report a compromise with the advisory issue template, or privately as described in `SECURITY.md`.
+By default the client refreshes the public https feed. Set `ABOM_ADVISORIES` to a path or `https://` URL to replace the feed, leave it empty to stay on the packaged copy, or set `ABOM_ADVISORIES_EXTRA` (`os.pathsep` separated paths/URLs) to overlay additional advisories. The rejection rules are versioned in `src/abom/rules.json`. Bundled source is `src/abom/advisories.json`. To publish one, run `python scripts/next_advisory_id.py`, append an object with `id`, `severity`, `summary`, `description`, `published`, and `affected` (`recipe` and/or `git`, optional `commits` / `refs`, or `all_commits: true`), then merge to `main`. Report a compromise with the advisory issue template, or privately as described in `SECURITY.md`.
 
 ## Commands
 

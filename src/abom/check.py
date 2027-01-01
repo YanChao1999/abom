@@ -31,14 +31,21 @@ _SKILL_TEXT_SUFFIXES = _PROMPT_SUFFIXES | {
     ".mjs",
     ".cjs",
     ".ts",
+    ".tsx",
+    ".jsx",
     ".sh",
     ".bash",
+    ".ps1",
     ".json",
     ".yml",
     ".yaml",
     ".toml",
+    ".html",
+    ".htm",
+    ".svg",
+    ".xml",
 }
-_TEXT_SCAN_BYTES = 256_000
+_TEXT_SCAN_BYTES = 2_000_000
 
 
 @dataclass(frozen=True)
@@ -117,6 +124,28 @@ def inspect_material(
 def inspect_checkout(checkout: Path) -> CheckReport:
     """Scan an ad-hoc clone that has no recipe kind."""
     findings = _symlink_findings(checkout, checkout)
+    try:
+        _version, rules = load_rules()
+    except AdvisoryError as exc:
+        return CheckReport(False, (str(exc),), rules_version="unknown")
+    dummy = Recipe(
+        name="adhoc",
+        kind="skill",
+        description="adhoc",
+        homepage="",
+        license="MIT",
+        git="https://example.invalid/adhoc.git",
+        ref="main",
+        path=None,
+    )
+    findings.extend(
+        _hidden_text_findings(dummy, checkout if checkout.is_dir() else checkout.parent)
+    )
+    for rule in rules:
+        if rule.pattern:
+            flags = re.IGNORECASE if "i" in rule.flags.lower() else 0
+            regex = re.compile(rule.pattern, flags)
+            findings.extend(_tree_pattern_findings(checkout, regex, label=_pattern_label(rule)))
     return CheckReport(not findings, tuple(findings), rules_version=_rules_version())
 
 
@@ -249,12 +278,10 @@ def _prompt_pattern_findings(material: Path, regex: re.Pattern[str], *, label: s
 
 def _hidden_text_findings(recipe: Recipe, material: Path) -> list[str]:
     findings: list[str] = []
-    if recipe.kind == "skill":
-        paths = _skill_text_files(material)
-    elif recipe.kind == "prompt":
+    if recipe.kind == "prompt":
         paths = _prompt_files(material)
     else:
-        return []
+        paths = _skill_text_files(material)
     for path in paths:
         text = _read_text(path)
         if not text:
@@ -600,10 +627,20 @@ def _detect_licenses(text: str) -> set[str]:
         detected.add("CC0-1.0")
     if "apache license" in lowered and "version 2.0" in lowered:
         detected.add("Apache-2.0")
-    if "mit license" in lowered or "permission is hereby granted, free of charge" in lowered:
+    if "mit license" in lowered:
         detected.add("MIT")
     if "mozilla public license, version 2.0" in lowered:
         detected.add("MPL-2.0")
+    if "bsd 2-clause" in lowered or "bsd-2-clause" in lowered:
+        detected.add("BSD-2-Clause")
+    if "bsd 3-clause" in lowered or "bsd-3-clause" in lowered:
+        detected.add("BSD-3-Clause")
+    if "isc license" in lowered:
+        detected.add("ISC")
+    if "this is free and unencumbered software released into the public domain" in lowered:
+        detected.add("Unlicense")
+    if "bsd zero clause" in lowered or "0bsd" in lowered:
+        detected.add("0BSD")
     return detected
 
 
