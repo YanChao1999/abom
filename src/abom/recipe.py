@@ -373,9 +373,7 @@ def _material_source(entry: dict) -> tuple[str, str | None]:
     return git_text, path
 
 
-def recipe_needs_copilot_review(
-    action: str, base_entry: dict | None, head_entry: dict
-) -> bool:
+def recipe_needs_copilot_review(action: str, base_entry: dict | None, head_entry: dict) -> bool:
     """Copilot review targets new recipes or changes to where material is fetched."""
     if action == "added":
         return True

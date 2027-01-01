@@ -135,8 +135,7 @@ def main() -> int:
                     continue
                 if not recipe_needs_copilot_review(action, base_entry, head_entry):
                     print(
-                        f"copilot review skipped for '{recipe.name}': "
-                        "commit pin or metadata only",
+                        f"copilot review skipped for '{recipe.name}': commit pin or metadata only",
                         file=sys.stderr,
                     )
                     continue
