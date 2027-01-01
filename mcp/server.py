@@ -8,10 +8,12 @@ object per line or a Content-Length frame. Logs go to stderr.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
+_MAX_FRAME_BYTES = 1_000_000
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
@@ -41,14 +43,23 @@ from abom.cli import (
     cmd_upgrade,
     cmd_use,
 )
+from abom.project import ProjectError, find_workspace
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "abom"
+_READ_TOOLS = {
+    "list_recipes",
+    "show_recipe",
+    "check_recipe",
+    "search_installed",
+    "audit_lock",
+    "list_taps",
+}
 
 _TOOLS: list[dict[str, Any]] = [
     {
         "name": "update_catalog",
-        "description": "Refresh the remote recipe catalog and private taps. Does not upgrade installed checkouts.",
+        "description": "Refresh the remote recipe catalog, advisory feed, and private taps. Does not upgrade installed checkouts.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -319,7 +330,7 @@ def handle_message(message: dict[str, Any]) -> dict[str, Any] | None:
     if method == "ping":
         return _result(msg_id, {})
     if method == "tools/list":
-        return _result(msg_id, {"tools": _TOOLS})
+        return _result(msg_id, {"tools": _visible_tools()})
     if method == "tools/call":
         return _result(msg_id, _call_tool(params))
     return _error(msg_id, -32601, f"method not found: {method}")
@@ -330,6 +341,8 @@ def _call_tool(params: dict[str, Any]) -> dict[str, Any]:
     arguments = params.get("arguments") or {}
     if not isinstance(name, str) or not isinstance(arguments, dict):
         return _tool_error("tools/call requires a tool name and arguments object")
+    if name not in _READ_TOOLS and not _write_enabled():
+        return _tool_error("MCP write tools are disabled; set ABOM_MCP_WRITE=1")
     try:
         text = _dispatch(name, arguments)
     except AbomError as exc:
@@ -350,34 +363,44 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         use_target = arguments.get("use_target")
         workspace = arguments.get("workspace")
         agent = arguments.get("agent")
+        confine = _mcp_workspace()
         return cmd_install_recipe(
             _required(arguments, "name"),
-            use_target=use_target if isinstance(use_target, str) else None,
+            use_target=_workspace_target(
+                use_target if isinstance(use_target, str) else None, allow_nearest=True
+            ),
             agent=agent if isinstance(agent, str) else None,
-            workspace=workspace if isinstance(workspace, str) else None,
+            workspace=_workspace_target(workspace if isinstance(workspace, str) else None),
+            confine=confine,
         )
     if name == "search_installed":
         found = cmd_search(arguments.get("query"))
         return "\n".join(found)
     if name == "link_tool":
+        target = _workspace_target(_required(arguments, "target_repo"))
+        if target is None:
+            raise AbomError("target repository is required")
         return cmd_link(
             _required(arguments, "name"),
-            _required(arguments, "target_repo"),
+            target,
             arguments.get("link_name"),
+            confine=_mcp_workspace(),
         )
     if name == "init_project":
         agent = arguments.get("agent")
+        confine = _mcp_workspace()
         if isinstance(agent, str):
-            return cmd_init(agents=[agent])
+            return cmd_init(agents=[agent], confine=confine)
         if isinstance(agent, list) and agent and all(isinstance(item, str) for item in agent):
-            return cmd_init(agents=agent)
-        return cmd_init()
+            return cmd_init(agents=agent, confine=confine)
+        return cmd_init(confine=confine)
     if name == "add_recipe":
         agent = arguments.get("agent")
         return "\n".join(
             cmd_add(
                 _required(arguments, "name"),
                 agent=agent if isinstance(agent, str) else None,
+                confine=_mcp_workspace(),
             )
         )
     if name == "use_tool":
@@ -386,16 +409,18 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         workspace = arguments.get("workspace")
         return cmd_use(
             _required(arguments, "name"),
-            target if isinstance(target, str) else None,
+            _workspace_target(target if isinstance(target, str) else None, allow_nearest=True),
             agent=agent if isinstance(agent, str) else None,
             link_name=arguments.get("link_name"),
-            workspace=workspace if isinstance(workspace, str) else None,
+            workspace=_workspace_target(workspace if isinstance(workspace, str) else None),
+            confine=_mcp_workspace(),
         )
     if name == "unuse_tool":
         target = arguments.get("target_repo")
         return cmd_unuse(
             _required(arguments, "name"),
-            target if isinstance(target, str) else None,
+            _workspace_target(target if isinstance(target, str) else None, allow_nearest=True),
+            confine=_mcp_workspace(),
         )
     if name == "update_catalog":
         return "\n".join(cmd_update())
@@ -407,7 +432,7 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         return cmd_rollback(_required(arguments, "name"))
     if name == "sync_tools":
         lock_file = arguments.get("lock_file")
-        path = Path(lock_file).expanduser() if isinstance(lock_file, str) and lock_file else None
+        path = _confined_lock_path(lock_file)
         return "\n".join(cmd_sync(path))
     if name == "audit_lock":
         lock_file = arguments.get("lock_file")
@@ -437,6 +462,48 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
     raise AbomError(f"unknown tool '{name}'")
 
 
+def _write_enabled() -> bool:
+    return os.environ.get("ABOM_MCP_WRITE", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _visible_tools() -> list[dict[str, Any]]:
+    if _write_enabled():
+        return _TOOLS
+    return [tool for tool in _TOOLS if tool["name"] in _READ_TOOLS]
+
+
+def _mcp_workspace() -> Path:
+    try:
+        return find_workspace().resolve()
+    except ProjectError as exc:
+        raise AbomError(str(exc)) from exc
+
+
+def _workspace_target(target: str | None, *, allow_nearest: bool = False) -> str | None:
+    if target is None:
+        return None
+    cleaned = str(target).strip()
+    if allow_nearest and cleaned in {".", ""}:
+        return "."
+    if not cleaned:
+        return None
+    workspace = _mcp_workspace()
+    resolved = Path(cleaned).expanduser().resolve(strict=False)
+    if resolved != workspace and workspace not in resolved.parents:
+        raise AbomError(f"MCP target '{resolved}' is outside the current workspace")
+    return str(resolved)
+
+
+def _confined_lock_path(lock_file: object) -> Path | None:
+    if not isinstance(lock_file, str) or not lock_file.strip():
+        return None
+    resolved = Path(lock_file).expanduser().resolve(strict=False)
+    workspace = _mcp_workspace()
+    if resolved != workspace and workspace not in resolved.parents:
+        raise AbomError(f"MCP target '{resolved}' is outside the current workspace")
+    return resolved
+
+
 def _required(arguments: dict[str, Any], key: str) -> str:
     value = arguments.get(key)
     if not isinstance(value, str) or not value.strip():
@@ -462,6 +529,8 @@ def read_message(stream: Any) -> dict[str, Any] | None:
         return None
     if line.lower().startswith(b"content-length:"):
         length = int(line.split(b":", 1)[1].strip())
+        if length < 0 or length > _MAX_FRAME_BYTES:
+            raise json.JSONDecodeError("frame too large", "", 0)
         while True:
             header = stream.readline()
             if header in (b"\n", b"\r\n", b""):

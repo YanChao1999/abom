@@ -169,8 +169,15 @@ def test_url_tap_fetches_catalog(tmp_path: Path, monkeypatch) -> None:
     body = remote.read_bytes()
 
     class _Resp:
-        def read(self) -> bytes:
-            return body
+        headers: dict[str, str] = {}
+
+        def geturl(self) -> str:
+            return "https://example.com/team.json"
+
+        def read(self, size: int = -1) -> bytes:
+            if size < 0:
+                return body
+            return body[:size]
 
         def __enter__(self):
             return self
@@ -178,7 +185,7 @@ def test_url_tap_fetches_catalog(tmp_path: Path, monkeypatch) -> None:
         def __exit__(self, *args):
             return False
 
-    monkeypatch.setattr("abom.taps.urllib.request.urlopen", lambda request, timeout=20: _Resp())
+    monkeypatch.setattr("abom.net.https_open", lambda request, timeout=20: _Resp())
     assert "added tap remote" in cmd_tap_add("remote", "https://example.com/team.json")
     cached = resolve_tap_catalog(
         {"name": "remote", "kind": "url", "url": "https://example.com/team.json"}

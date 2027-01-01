@@ -5,7 +5,7 @@ description: Install, check, use, sync, update, upgrade, lock, roll back, and ta
 
 # abom
 
-abom is the agent bill of materials manager. Recipes are published from `src/abom/recipes.json` to `https://yanchao1999.github.io/abom/recipes.json`. Installed clients refresh that catalog when the schema is `abom.catalog/v1` and the entry parses; a failed refresh or an entry this client cannot parse keeps the packaged recipe. Install by recipe name. The git URL stays in the catalog.
+abom is the agent bill of materials manager. Recipes are published from `src/abom/recipes.json` to `https://yanchao1999.github.io/abom/recipes.json`. Installed clients refresh that catalog when the detached Ed25519 signature verifies, the schema is `abom.catalog/v1`, and the entry parses; a missing signature, failed refresh, or an entry this client cannot parse keeps the packaged recipe. Install by recipe name. The git URL stays in the catalog.
 
 ## When to use
 
@@ -53,21 +53,21 @@ Append one object to the `recipes` list. The name is `<publisher>-<material>` an
   "license": "MIT",
   "source": {
     "git": "https://github.com/YanChao1999/abom.git",
-    "ref": "main",
+    "ref": "0123456789abcdef0123456789abcdef01234567",
     "path": "skills/abom"
   }
 }
 ```
 
-`kind` is `skill`, `prompt`, `mcp`, or `package`. `source.path` is the file or directory inside the clone that `abom link` points at.
+`kind` is `skill`, `prompt`, `mcp`, or `package`. Public core recipes pin `source.ref` to a 40-character commit and use an `https` clone URL. `source.path` is the file or directory inside the clone that `abom link` points at.
 
 ## Checks
 
-`abom check` and `abom install` reject a checkout that does not match its kind, a clone URL whose scheme can run a helper, a symlink that leaves the checkout, a skill or prompt that contains a prompt-injection instruction, or a skill, prompt, or package lifecycle script that pipes a download into a shell. The checkout must also include a license file whose text satisfies the recipe `license` field. A pull request that changes a recipe asks Copilot to review the cloned material for those compromises. Fix the recipe or the upstream material before installing.
+`abom check` and `abom install` reject a checkout that does not match its kind, a clone URL whose scheme can run a helper, a symlink that leaves the checkout, a skill or prompt that contains a prompt-injection instruction, a required-helper download, hidden Unicode, or a skill, prompt, or package lifecycle script that pipes a download into a shell. The checkout must also include a license file whose text satisfies the recipe `license` field. A pull request that changes a recipe asks Copilot to review the cloned skill text for those compromises. NVIDIA SkillSpector runs locally once a week and is reported separately; see `SECURITY.md`. Fix the recipe or the upstream material before installing.
 
 Install this package from GitHub with `pip install git+https://github.com/YanChao1999/abom.git`, then run `abom recipes`.
 
 ## This repo
 
 - `abom-skill` is this skill (`skills/abom`).
-- `abom-mcp` is the stdio MCP server (`mcp/server.py`). Launch it with `python mcp/server.py`. It exposes list, show, check, install, use, update, upgrade, sync, tap, rollback, search, link, and remove.
+- `abom-mcp` is the stdio MCP server (`mcp/server.py`). Launch it with `python mcp/server.py`. By default it exposes list, show, check, search, audit, and tap listing. Set `ABOM_MCP_WRITE=1` to allow install, use, update, upgrade, sync, tap edits, rollback, link, and remove, and keep those targets inside the current workspace.

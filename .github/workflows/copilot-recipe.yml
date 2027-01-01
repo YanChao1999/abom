@@ -1,0 +1,33 @@
+name: Recipe copilot review
+
+on:
+  pull_request:
+    paths:
+      - "src/abom/recipes.json"
+      - "scripts/copilot_recipe_review.py"
+      - "src/abom/recipe.py"
+
+jobs:
+  copilot-recipe:
+    name: copilot-recipe
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      copilot-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - name: Fetch the base branch
+        run: git fetch origin "${{ github.base_ref }}"
+      - name: Install Copilot CLI
+        run: npm install -g @github/copilot
+      - name: Review added and updated recipes with Copilot
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/copilot_recipe_review.py

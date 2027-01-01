@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Private vulnerability report
+    url: https://github.com/YanChao1999/abom/security/advisories/new
+    about: Report an unfixed compromise without opening a public issue.

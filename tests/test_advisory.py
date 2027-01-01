@@ -7,10 +7,12 @@ from pathlib import Path
 import pytest
 
 from abom.advisory import (
+    AdvisoryError,
     bundled_advisories_path,
     load_advisories,
     match_advisories,
     parse_advisories,
+    refresh_advisory_feed,
 )
 from abom.cli import (
     AbomError,
@@ -20,6 +22,7 @@ from abom.cli import (
     cmd_install_recipe,
     cmd_report,
 )
+from abom.trust import public_from_seed, sign_bytes
 
 
 def test_bundled_advisories_include_policy_sentinels() -> None:
@@ -150,7 +153,109 @@ def test_install_and_check_reject_an_advisory(tmp_path: Path, monkeypatch) -> No
     report = json.loads(cmd_report("evil-skill"))
     assert report["schema"] == "abom.report/v1"
     assert report["ok"] is False
-    assert report["rules_version"] == "1.1.0"
+    assert report["rules_version"] == "1.3.0"
     assert report["advisories"][0]["id"] == "ABOM-2026-0007"
     assert cmd_advisories(None)[0].startswith("ABOM-2026-0007")
     assert "Known malicious fixture recipe." in cmd_advisory("ABOM-2026-0007")
+
+
+_FEED = "https://example.com/advisories.json"
+_SEED = "22" * 32
+
+
+class _FeedResponse:
+    def __init__(self, body: bytes, url: str) -> None:
+        self._body = body
+        self._url = url
+        self.headers: dict[str, str] = {}
+
+    def geturl(self) -> str:
+        return self._url
+
+    def read(self, size: int = -1) -> bytes:
+        if size < 0:
+            return self._body
+        return self._body[:size]
+
+    def __enter__(self) -> _FeedResponse:
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+
+def test_unsigned_https_advisory_feed_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    body = json.dumps(
+        {
+            "schema": "abom.advisories/v1",
+            "advisories": [
+                {
+                    "id": "ABOM-2026-0099",
+                    "severity": "high",
+                    "summary": "Remote feed record.",
+                    "description": "Should not load without a matching signature.",
+                    "published": "2026-10-29",
+                    "affected": [{"recipe": "evil-skill", "all_commits": True}],
+                }
+            ],
+        }
+    )
+
+    def urlopen(request, timeout=0):
+        url = getattr(request, "full_url", None)
+        if url == _FEED:
+            return _FeedResponse(body.encode("utf-8"), _FEED)
+        if url == _FEED + ".sig":
+            return _FeedResponse(("00" * 64).encode("utf-8"), _FEED + ".sig")
+        raise AssertionError(f"unexpected advisory url {url}")
+
+    monkeypatch.setenv("ABOM_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ABOM_ADVISORIES", _FEED)
+    monkeypatch.setenv("ABOM_ADVISORIES_PUBKEY", public_from_seed(_SEED).strip())
+    monkeypatch.setenv("ABOM_ADVISORIES_TTL", "0")
+    monkeypatch.setattr("abom.net.https_open", urlopen)
+    ids = {item.id for item in load_advisories()}
+    assert "ABOM-2026-0001" in ids
+    assert "ABOM-2026-0099" not in ids
+    with pytest.raises(AdvisoryError, match="could not fetch"):
+        refresh_advisory_feed()
+
+
+def test_signed_https_advisory_feed_replaces_packaged_copy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    body = json.dumps(
+        {
+            "schema": "abom.advisories/v1",
+            "advisories": [
+                {
+                    "id": "ABOM-2026-0099",
+                    "severity": "high",
+                    "summary": "Remote feed record.",
+                    "description": "Loaded after Ed25519 verification.",
+                    "published": "2026-10-29",
+                    "affected": [{"recipe": "evil-skill", "all_commits": True}],
+                }
+            ],
+        }
+    )
+    signature = sign_bytes(body.encode("utf-8"), _SEED)
+
+    def urlopen(request, timeout=0):
+        url = getattr(request, "full_url", None)
+        if url == _FEED:
+            return _FeedResponse(body.encode("utf-8"), _FEED)
+        if url == _FEED + ".sig":
+            return _FeedResponse(signature.encode("utf-8"), _FEED + ".sig")
+        raise AssertionError(f"unexpected advisory url {url}")
+
+    monkeypatch.setenv("ABOM_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ABOM_ADVISORIES", _FEED)
+    monkeypatch.setenv("ABOM_ADVISORIES_PUBKEY", public_from_seed(_SEED).strip())
+    monkeypatch.setenv("ABOM_ADVISORIES_TTL", "0")
+    monkeypatch.setattr("abom.net.https_open", urlopen)
+    ids = {item.id for item in load_advisories()}
+    assert ids == {"ABOM-2026-0099"}
+    assert refresh_advisory_feed().startswith("updated advisories")

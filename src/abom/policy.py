@@ -57,6 +57,8 @@ def policy_advisory_sources(policy: Policy | None) -> list[str | Path]:
             sources.append(bundled_advisories_path())
             continue
         if URL_RE.match(item):
+            if not item.lower().startswith("https://"):
+                raise PolicyError(f"policy advisory url must be https: {item}")
             sources.append(item)
             continue
         path = Path(item).expanduser()

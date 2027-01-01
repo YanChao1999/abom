@@ -9,7 +9,7 @@ description = "Agent bill of materials manager for skills, prompts, MCP servers,
 readme = "README.md"
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["cryptography>=42"]
 
 [project.urls]
 Homepage = "https://yanchao1999.github.io/abom/"
@@ -33,7 +33,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-abom = ["recipes.json", "advisories.json", "rules.json"]
+abom = ["recipes.json", "advisories.json", "rules.json", "catalog.pub"]
 
 [tool.ruff]
 target-version = "py310"
@@ -48,3 +48,6 @@ ignore = ["E501"]
 "mcp/server.py" = ["E402"]
 "scripts/check_new_recipes.py" = ["E402"]
 "scripts/copilot_recipe_review.py" = ["E402"]
+"scripts/weekly_skillspector.py" = ["E402"]
+"scripts/next_advisory_id.py" = ["E402"]
+"scripts/sign_pages.py" = ["E402"]

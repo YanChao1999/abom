@@ -507,3 +507,93 @@ def test_install_respects_lock_commit(tmp_path: Path, monkeypatch) -> None:
         encoding="utf-8"
     )
     assert body.endswith("v1\n")
+
+
+def test_add_can_refresh_a_lock_to_a_newer_commit(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("ABOM_HOME", str(tmp_path / "home"))
+    source = _create_repo(
+        tmp_path / "skill",
+        {"skills/demo/SKILL.md": "---\nname: demo\ndescription: Demo skill.\n---\n\nv1\n"},
+    )
+    catalog = tmp_path / "recipes.json"
+    _write_catalog(catalog, [_skill_entry("local-skill", str(source))])
+    monkeypatch.setenv("ABOM_CATALOG", str(catalog))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".git").mkdir()
+    monkeypatch.chdir(project)
+    from abom.cli import cmd_add
+
+    cmd_add("local-skill", agent="cursor")
+    first = json.loads((project / "abom.lock.json").read_text(encoding="utf-8"))["tools"][
+        "local-skill"
+    ]["commit"]
+    (source / "skills" / "demo" / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: Demo skill.\n---\n\nv2\n",
+        encoding="utf-8",
+    )
+    _git(source, "add", "skills/demo/SKILL.md")
+    _git(source, "commit", "-m", "v2")
+    cmd_add("local-skill", agent="cursor")
+    second = json.loads((project / "abom.lock.json").read_text(encoding="utf-8"))["tools"][
+        "local-skill"
+    ]["commit"]
+    assert second != first
+    assert (
+        (project / ".cursor" / "skills" / "local-skill" / "SKILL.md")
+        .read_text(encoding="utf-8")
+        .endswith("v2\n")
+    )
+
+
+def test_sync_restores_a_lock_after_the_catalog_pin_changes(tmp_path: Path, monkeypatch) -> None:
+    import shutil
+
+    monkeypatch.setenv("ABOM_HOME", str(tmp_path / "home"))
+    source = _create_repo(
+        tmp_path / "skill",
+        {"skills/demo/SKILL.md": "---\nname: demo\ndescription: Demo skill.\n---\n\nv1\n"},
+    )
+    catalog = tmp_path / "recipes.json"
+    _write_catalog(catalog, [_skill_entry("local-skill", str(source))])
+    monkeypatch.setenv("ABOM_CATALOG", str(catalog))
+    cmd_install_recipe("local-skill")
+    lock_path = tmp_path / "abom.lock.json"
+    cmd_lock(lock_path)
+    locked = read_lock(lock_path)["local-skill"]["commit"]
+    pin = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+    entry = _skill_entry("local-skill", str(source))
+    entry["source"]["ref"] = pin
+    _write_catalog(catalog, [entry])
+    shutil.rmtree(checkout_path("local-skill", locked))
+    lines = cmd_sync(lock_path)
+    assert any(line.startswith("synced local-skill") for line in lines)
+    assert checkout_path("local-skill", locked).is_dir()
+
+
+def test_upgrade_follows_the_current_catalog_pin(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("ABOM_HOME", str(tmp_path / "home"))
+    source = _create_repo(
+        tmp_path / "skill",
+        {"skills/demo/SKILL.md": "---\nname: demo\ndescription: Demo skill.\n---\n\nv1\n"},
+    )
+    first = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+    catalog = tmp_path / "recipes.json"
+    entry = _skill_entry("local-skill", str(source))
+    entry["source"]["ref"] = first
+    _write_catalog(catalog, [entry])
+    monkeypatch.setenv("ABOM_CATALOG", str(catalog))
+    cmd_install_recipe("local-skill")
+    (source / "skills" / "demo" / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: Demo skill.\n---\n\nv2\n",
+        encoding="utf-8",
+    )
+    _git(source, "add", "skills/demo/SKILL.md")
+    _git(source, "commit", "-m", "v2")
+    second = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+    entry["source"]["ref"] = second
+    _write_catalog(catalog, [entry])
+    upgraded = cmd_upgrade("local-skill")
+    assert upgraded[0].startswith("upgraded local-skill")
+    receipt = json.loads(receipt_path("local-skill").read_text(encoding="utf-8"))
+    assert receipt["commit"] == second

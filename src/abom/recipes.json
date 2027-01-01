@@ -9,7 +9,7 @@
       "license": "Apache-2.0",
       "source": {
         "git": "https://github.com/anthropics/skills.git",
-        "ref": "main",
+        "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
         "path": "skills/skill-creator"
       }
     },
@@ -21,7 +21,7 @@
       "license": "Apache-2.0",
       "source": {
         "git": "https://github.com/anthropics/skills.git",
-        "ref": "main",
+        "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
         "path": "skills/frontend-design"
       }
     },
@@ -33,7 +33,7 @@
       "license": "Apache-2.0",
       "source": {
         "git": "https://github.com/anthropics/skills.git",
-        "ref": "main",
+        "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
         "path": "skills/mcp-builder"
       }
     },
@@ -45,7 +45,7 @@
       "license": "Apache-2.0",
       "source": {
         "git": "https://github.com/anthropics/skills.git",
-        "ref": "main",
+        "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
         "path": "skills/webapp-testing"
       }
     },
@@ -57,7 +57,7 @@
       "license": "Apache-2.0",
       "source": {
         "git": "https://github.com/anthropics/skills.git",
-        "ref": "main",
+        "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
         "path": "skills/claude-api"
       }
     },
@@ -69,7 +69,7 @@
       "license": "Apache-2.0",
       "source": {
         "git": "https://github.com/anthropics/skills.git",
-        "ref": "main",
+        "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
         "path": "skills/canvas-design"
       }
     },
@@ -81,7 +81,7 @@
       "license": "Apache-2.0",
       "source": {
         "git": "https://github.com/anthropics/skills.git",
-        "ref": "main",
+        "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
         "path": "skills/theme-factory"
       }
     },
@@ -93,7 +93,7 @@
       "license": "Apache-2.0",
       "source": {
         "git": "https://github.com/anthropics/skills.git",
-        "ref": "main",
+        "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
         "path": "skills/web-artifacts-builder"
       }
     },
@@ -105,7 +105,7 @@
       "license": "Apache-2.0",
       "source": {
         "git": "https://github.com/anthropics/skills.git",
-        "ref": "main",
+        "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
         "path": "skills/slack-gif-creator"
       }
     },
@@ -117,7 +117,7 @@
       "license": "CC0-1.0",
       "source": {
         "git": "https://github.com/f/prompts.chat.git",
-        "ref": "main",
+        "ref": "64bdd6e5c32ed6ebf7b0b21eb71b42a7308f49b9",
         "path": "PROMPTS.md"
       }
     },
@@ -129,7 +129,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/danielmiessler/fabric.git",
-        "ref": "main",
+        "ref": "1658e235b2c4f1e9df50d38fab7133bc1dbed531",
         "path": "data/patterns/summarize/system.md"
       }
     },
@@ -141,7 +141,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/danielmiessler/fabric.git",
-        "ref": "main",
+        "ref": "1658e235b2c4f1e9df50d38fab7133bc1dbed531",
         "path": "data/patterns/extract_wisdom/system.md"
       }
     },
@@ -153,7 +153,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/danielmiessler/fabric.git",
-        "ref": "main",
+        "ref": "1658e235b2c4f1e9df50d38fab7133bc1dbed531",
         "path": "data/patterns/explain_code/system.md"
       }
     },
@@ -165,7 +165,7 @@
       "license": "Apache-2.0 OR MIT",
       "source": {
         "git": "https://github.com/modelcontextprotocol/servers.git",
-        "ref": "main",
+        "ref": "aeb33c4a7f9761f1428760579209344cbb7cb997",
         "path": "src/filesystem"
       }
     },
@@ -177,7 +177,7 @@
       "license": "Apache-2.0 OR MIT",
       "source": {
         "git": "https://github.com/modelcontextprotocol/servers.git",
-        "ref": "main",
+        "ref": "aeb33c4a7f9761f1428760579209344cbb7cb997",
         "path": "src/memory"
       }
     },
@@ -189,7 +189,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/modelcontextprotocol/servers.git",
-        "ref": "main",
+        "ref": "aeb33c4a7f9761f1428760579209344cbb7cb997",
         "path": "src/fetch"
       }
     },
@@ -201,7 +201,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/modelcontextprotocol/servers.git",
-        "ref": "main",
+        "ref": "aeb33c4a7f9761f1428760579209344cbb7cb997",
         "path": "src/git"
       }
     },
@@ -213,7 +213,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/modelcontextprotocol/servers.git",
-        "ref": "main",
+        "ref": "aeb33c4a7f9761f1428760579209344cbb7cb997",
         "path": "src/time"
       }
     },
@@ -225,7 +225,7 @@
       "license": "Apache-2.0 OR MIT",
       "source": {
         "git": "https://github.com/modelcontextprotocol/servers.git",
-        "ref": "main",
+        "ref": "aeb33c4a7f9761f1428760579209344cbb7cb997",
         "path": "src/sequentialthinking"
       }
     },
@@ -237,7 +237,7 @@
       "license": "Apache-2.0 OR MIT",
       "source": {
         "git": "https://github.com/modelcontextprotocol/servers.git",
-        "ref": "main",
+        "ref": "aeb33c4a7f9761f1428760579209344cbb7cb997",
         "path": "src/everything"
       }
     },
@@ -249,7 +249,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/f/prompts.chat.git",
-        "ref": "main",
+        "ref": "64bdd6e5c32ed6ebf7b0b21eb71b42a7308f49b9",
         "path": "packages/prompts.chat"
       }
     },
@@ -261,7 +261,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/modelcontextprotocol/python-sdk.git",
-        "ref": "main"
+        "ref": "528341bdd3b0a60b68823050865b18243e6c49ac"
       }
     },
     {
@@ -272,7 +272,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/YanChao1999/abom.git",
-        "ref": "main",
+        "ref": "3d06dd3a44f911b191ddbfb5eed23ed189c74096",
         "path": "skills/abom"
       }
     },
@@ -284,7 +284,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/YanChao1999/abom.git",
-        "ref": "main"
+        "ref": "3d06dd3a44f911b191ddbfb5eed23ed189c74096"
       }
     },
     {
@@ -295,7 +295,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/YanChao1999/abom.git",
-        "ref": "main",
+        "ref": "3d06dd3a44f911b191ddbfb5eed23ed189c74096",
         "path": "mcp"
       }
     },
@@ -307,7 +307,7 @@
       "license": "MIT",
       "source": {
         "git": "https://github.com/YanChao1999/mulation-bot.git",
-        "ref": "main",
+        "ref": "66e20af2a4ccabd8ade0b7f1f28ab152f749f16b",
         "path": "skills/mulation"
       }
     }

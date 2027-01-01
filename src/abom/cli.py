@@ -3,11 +3,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import replace
 from pathlib import Path
 
 from abom.advisory import (
@@ -18,6 +18,7 @@ from abom.advisory import (
     load_advisories,
     load_rules_version,
     match_advisories,
+    refresh_advisory_feed,
 )
 from abom.check import format_report, inspect_checkout, inspect_material, report_to_dict
 from abom.lockfile import (
@@ -53,11 +54,14 @@ from abom.recipe import (
     catalog_url,
     format_recipe,
     format_recipe_line,
+    is_commit_ref,
     iter_recipes,
     load_recipe,
     private_catalogs_dir,
     refresh_core_catalog,
+    validate_git_ref,
     validate_git_url,
+    validate_tool_name,
 )
 from abom.taps import TapError, add_tap, load_tap_entries, remove_tap, update_taps
 from abom.wire import (
@@ -78,6 +82,20 @@ class AbomError(Exception):
     pass
 
 
+def _confine_root(confine: str | Path | None) -> Path | None:
+    if confine is None:
+        return None
+    return Path(confine).expanduser().resolve(strict=False)
+
+
+def _require_confined(path: Path, confine: Path | None) -> None:
+    if confine is None:
+        return
+    resolved = path.expanduser().resolve(strict=False)
+    if resolved != confine and confine not in resolved.parents:
+        raise AbomError(f"path '{resolved}' is outside the workspace '{confine}'")
+
+
 def abom_home() -> Path:
     root = os.environ.get("ABOM_HOME")
     return (Path(root).expanduser() if root else Path.home() / ".abom").resolve(strict=False)
@@ -91,9 +109,15 @@ def tools_dir() -> Path:
 
 def checkout_path(name: str, commit: str) -> Path:
     """Content-addressed checkout. Two commits of one recipe do not share a tree."""
+    try:
+        safe_name = validate_tool_name(name)
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
     if not commit or commit in {".", ".."} or "/" in commit or "\\" in commit:
         raise AbomError(f"invalid commit '{commit}'")
-    return abom_home() / "store" / name / commit
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
+        raise AbomError(f"invalid commit '{commit}'")
+    return abom_home() / "store" / safe_name / commit.lower()
 
 
 def receipts_dir() -> Path:
@@ -103,7 +127,11 @@ def receipts_dir() -> Path:
 
 
 def receipt_path(name: str) -> Path:
-    return abom_home() / "receipts" / f"{name}.json"
+    try:
+        safe_name = validate_tool_name(name)
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
+    return abom_home() / "receipts" / f"{safe_name}.json"
 
 
 def run_git(args: list[str], cwd: Path | None = None) -> None:
@@ -152,6 +180,7 @@ def _git_safety_args() -> list[str]:
 
 def cmd_install(name: str, git_url: str) -> str:
     try:
+        name = validate_tool_name(name)
         validate_git_url(git_url)
     except RecipeError as exc:
         raise AbomError(str(exc)) from exc
@@ -313,15 +342,26 @@ def _lock_entry(receipt: dict, digest: str, lock_path: Path) -> dict:
 def _recipe_for_lock_entry(name: str, entry: dict) -> Recipe:
     recipe = _load_recipe(name)
     git = entry.get("git")
-    if not isinstance(git, str) or not git.strip():
-        return recipe
+    if isinstance(git, str) and git.strip() and git.strip() != recipe.git:
+        raise AbomError(f"lock git for '{name}' does not match the catalog")
     ref = entry.get("ref")
     path = entry.get("path")
-    return replace(
-        recipe,
-        git=git.strip(),
-        ref=ref.strip() if isinstance(ref, str) and ref.strip() else recipe.ref,
-        path=path.strip() if isinstance(path, str) and path.strip() else recipe.path,
+    kind = entry.get("kind")
+    locked_ref = ref.strip() if isinstance(ref, str) and ref.strip() else recipe.ref
+    if isinstance(path, str):
+        locked_path = path.strip() or None
+    else:
+        locked_path = recipe.path
+    locked_kind = kind.strip() if isinstance(kind, str) and kind.strip() else recipe.kind
+    return Recipe(
+        name=recipe.name,
+        kind=locked_kind,
+        description=recipe.description,
+        homepage=recipe.homepage,
+        license=recipe.license,
+        git=recipe.git,
+        ref=locked_ref,
+        path=locked_path,
     )
 
 
@@ -385,6 +425,7 @@ def cmd_install_recipe(
     use_target: str | None = None,
     agent: str | None = None,
     workspace: str | None = None,
+    confine: str | Path | None = None,
 ) -> str:
     recipe = _load_recipe(name)
     link = _active_link(recipe.name)
@@ -428,6 +469,7 @@ def cmd_install_recipe(
                 target,
                 agent=agent,
                 workspace=workspace,
+                confine=confine,
             )
         )
     return "\n".join(lines)
@@ -499,7 +541,10 @@ def cmd_check(name: str) -> str:
 
 
 def cmd_report(name: str) -> str:
-    recipe = _load_recipe(name)
+    receipt = _read_receipt(name)
+    recipe = _recipe_for_installed(name, receipt)
+    if recipe is None:
+        recipe = _load_recipe(name)
     report = _inspect_named(name)
     return json.dumps(report_to_dict(recipe, report), indent=2) + "\n"
 
@@ -512,6 +557,10 @@ def cmd_search(query: str | None) -> list[str]:
 
 
 def cmd_remove(name: str) -> str:
+    try:
+        name = validate_tool_name(name)
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
     destination = _active_link(name)
     if not destination.exists() and not destination.is_symlink():
         raise AbomError(f"tool '{name}' is not installed")
@@ -531,7 +580,15 @@ def cmd_remove(name: str) -> str:
     return f"removed {name}"
 
 
-def cmd_link(name: str, target_repo: str, link_name: str | None) -> str:
+def cmd_link(
+    name: str, target_repo: str, link_name: str | None, *, confine: str | Path | None = None
+) -> str:
+    try:
+        name = validate_tool_name(name)
+        if link_name is not None:
+            link_name = validate_tool_name(link_name, label="link name")
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
     source_entry = _active_link(name)
     if not source_entry.exists() and not source_entry.is_symlink():
         raise AbomError(f"tool '{name}' is not installed")
@@ -543,11 +600,15 @@ def cmd_link(name: str, target_repo: str, link_name: str | None) -> str:
     if not target_root.is_dir():
         raise AbomError(f"target repository '{target_root}' is not a directory")
     target_root = target_root.resolve(strict=False)
+    root = _confine_root(confine)
+    _require_confined(target_root, root)
     links_dir = target_root / ".abom"
+    _require_confined(links_dir, root)
     links_dir.mkdir(exist_ok=True)
 
     final_name = link_name or name
     destination = links_dir / final_name
+    _require_confined(destination, root)
     if destination.exists() or destination.is_symlink():
         raise AbomError(f"link '{destination}' already exists")
 
@@ -570,9 +631,11 @@ def cmd_use(
     global_scope: bool = False,
     workspace: str | None = None,
     commit: str | None = None,
+    confine: str | Path | None = None,
 ) -> str:
+    root = _confine_root(confine)
     try:
-        if target_repo:
+        if target_repo and target_repo not in {".", ""}:
             target_root = Path(target_repo).expanduser().resolve(strict=False)
             if not target_root.exists() or not target_root.is_dir():
                 raise AbomError(f"target repository '{target_root}' must be an existing directory")
@@ -580,7 +643,14 @@ def cmd_use(
             target_root = find_workspace()
     except ProjectError as exc:
         raise AbomError(str(exc)) from exc
+    _require_confined(target_root, root)
 
+    try:
+        name = validate_tool_name(name)
+        if link_name is not None:
+            link_name = validate_tool_name(link_name, label="link name")
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
     if commit:
         checkout = checkout_path(name, commit)
         if not checkout.exists():
@@ -588,12 +658,39 @@ def cmd_use(
     else:
         checkout = _checkout_for_use(name, target_root)
     receipt = _read_receipt(name)
-    kind = (receipt or {}).get("kind")
-    if not kind:
-        recipe = _load_recipe(name)
-        kind = recipe.kind
+    recipe = _recipe_for_installed(name, receipt)
+    kind = recipe.kind if recipe is not None else (receipt or {}).get("kind")
+    wired_commit = commit or _checkout_commit(checkout)
+    if recipe is not None:
+        report = inspect_material(
+            recipe, checkout, commit=wired_commit, policy=_policy_for(target_root)
+        )
+        if not report.ok:
+            raise AbomError(format_report(report))
+    lock_path = target_root / "abom.lock.json"
+    if lock_path.is_file():
+        try:
+            locked = read_lock(lock_path).get(name)
+        except LockError as exc:
+            raise AbomError(str(exc)) from exc
+        locked_commit = locked.get("commit") if locked else None
+        using_locked = (
+            isinstance(locked_commit, str)
+            and isinstance(wired_commit, str)
+            and _commits_match(wired_commit, locked_commit)
+        )
+        if using_locked and locked and isinstance(locked.get("digest"), str) and locked["digest"]:
+            material_path = (receipt or {}).get("path")
+            if recipe is not None:
+                material_path = recipe.path
+            try:
+                actual = material_digest(_tree_material(checkout, material_path))
+            except LockError as exc:
+                raise AbomError(str(exc)) from exc
+            if actual != locked["digest"]:
+                raise AbomError(f"{name}: digest mismatch (material changed since lock)")
     # Resolve so the project link targets store/<name>/<commit>, not the shared tools symlink.
-    material = _material_root(name, checkout).resolve()
+    material = _installed_material(name, checkout, recipe).resolve()
 
     try:
         local = tool_wire(target_root, name)
@@ -610,35 +707,49 @@ def cmd_use(
         raise AbomError(str(exc)) from exc
     if link_name is None and isinstance(local.get("link_name"), str):
         link_name = local["link_name"]
+    if link_name is not None:
+        try:
+            link_name = validate_tool_name(link_name, label="link name")
+        except RecipeError as exc:
+            raise AbomError(str(exc)) from exc
     if not global_scope and local.get("global") is True:
+        if root is not None:
+            raise AbomError("MCP writes cannot enable global wiring")
         global_scope = True
 
     workspace_root = (
         Path(workspace).expanduser().resolve(strict=False) if workspace else target_root
     )
+    _require_confined(workspace_root, root)
     final_name = link_name or name
     messages: list[str] = []
 
     try:
         if kind == "skill":
             for directory in _dirs_for_agents(resolved_agents, target_root, skill_dirs):
-                messages.append(link_skill(material, directory / final_name))
+                destination = directory / final_name
+                _require_confined(destination, root)
+                messages.append(link_skill(material, destination))
         elif kind == "prompt":
             for directory in _dirs_for_agents(resolved_agents, target_root, prompt_dirs):
                 dest = directory / final_name
                 if material.is_file():
                     dest = directory / material.name
+                _require_confined(dest, root)
                 messages.append(link_prompt(material, dest))
         elif kind == "mcp":
+            if root is not None and global_scope:
+                raise AbomError("MCP writes cannot enable global wiring")
             entry = mcp_server_entry(name, material, workspace=workspace_root)
             mcp_agents = _mcp_agents(resolved_agents)
             if not mcp_agents:
                 raise AbomError("mcp use supports cursor or claude")
             for item in mcp_agents:
                 path = mcp_config_path(item, target_root, global_scope=global_scope)
+                _require_confined(path, root)
                 messages.append(merge_mcp_server(path, final_name, entry))
         elif kind == "package":
-            messages.append(cmd_link(name, str(target_root), final_name))
+            messages.append(cmd_link(name, str(target_root), final_name, confine=root))
         else:
             raise AbomError(f"cannot use kind '{kind}'")
     except WireError as exc:
@@ -646,6 +757,7 @@ def cmd_use(
 
     try:
         wired_commit = _checkout_commit(checkout)
+        _require_confined(target_root / ".abom" / "project.json", root)
         record_tool_wire(
             target_root,
             name,
@@ -790,8 +902,11 @@ def _mcp_agents(agents: list[str]) -> list[str]:
     return found
 
 
-def cmd_init(agents: list[str] | None = None) -> str:
+def cmd_init(agents: list[str] | None = None, *, confine: str | Path | None = None) -> str:
     try:
+        workspace = find_workspace()
+        _require_confined(workspace, _confine_root(confine))
+        _require_confined(workspace / ".abom" / "project.json", _confine_root(confine))
         return init_project(agents=agents)
     except ProjectError as exc:
         raise AbomError(str(exc)) from exc
@@ -803,12 +918,14 @@ def cmd_add(
     agent: str | None = None,
     locked: bool = False,
     lock_file: Path | None = None,
+    confine: str | Path | None = None,
 ) -> list[str]:
     """Install (if needed), wire into the nearest workspace, and refresh the project lock."""
     try:
         workspace = find_workspace()
     except ProjectError as exc:
         raise AbomError(str(exc)) from exc
+    _require_confined(workspace, _confine_root(confine))
     policy = _policy_for(workspace)
     recipe = _load_recipe(name)
     lock_path = lock_file or (workspace / "abom.lock.json")
@@ -825,22 +942,29 @@ def cmd_add(
     # Always materialize the requested commit. An older pin of the same name stays in the store.
     destination, installed_commit = ensure_checkout(recipe, pin, policy=policy)
     lines: list[str] = [f"installed {name} -> {destination}"]
-    lines.append(cmd_use(name, str(workspace), agent=agent, commit=installed_commit))
+    lines.append(
+        cmd_use(name, str(workspace), agent=agent, commit=installed_commit, confine=confine)
+    )
+    _require_confined(lock_path, _confine_root(confine))
     lines.append(_write_project_lock(lock_path, name, keep_existing=False))
     return lines
 
 
-def cmd_unuse(name: str, target_repo: str | None = None) -> str:
+def cmd_unuse(
+    name: str, target_repo: str | None = None, *, confine: str | Path | None = None
+) -> str:
     try:
         workspace = (
             Path(target_repo).expanduser().resolve(strict=False)
-            if target_repo
+            if target_repo and target_repo not in {".", ""}
             else find_workspace()
         )
     except ProjectError as exc:
         raise AbomError(str(exc)) from exc
     if not workspace.is_dir():
         raise AbomError(f"workspace '{workspace}' must be an existing directory")
+    root = _confine_root(confine)
+    _require_confined(workspace, root)
 
     local = tool_wire(workspace, name)
     raw_agent = local.get("agent")
@@ -848,7 +972,13 @@ def cmd_unuse(name: str, target_repo: str | None = None) -> str:
         raw_agent = load_project(workspace).get("agent") or "cursor"
     agents = parse_agents(raw_agent, label=name) or ["cursor"]
     link_name = local.get("link_name") or name
+    try:
+        link_name = validate_tool_name(str(link_name), label="link name")
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
     global_scope = bool(local.get("global"))
+    if root is not None and global_scope:
+        raise AbomError("MCP writes cannot enable global wiring")
     messages: list[str] = []
 
     receipt = _read_receipt(name)
@@ -862,10 +992,13 @@ def cmd_unuse(name: str, target_repo: str | None = None) -> str:
     try:
         if kind == "skill":
             for directory in _dirs_for_agents(agents, workspace, skill_dirs):
-                messages.append(unlink_path(directory / link_name, label="skill"))
+                destination = directory / link_name
+                _require_confined(destination, root)
+                messages.append(unlink_path(destination, label="skill"))
         elif kind == "prompt":
             for directory in _dirs_for_agents(agents, workspace, prompt_dirs):
                 dest = directory / link_name
+                _require_confined(dest, root)
                 material_name = None
                 checkout = tools_dir() / name
                 if checkout.exists() or checkout.is_symlink():
@@ -873,24 +1006,33 @@ def cmd_unuse(name: str, target_repo: str | None = None) -> str:
                     if material.is_file():
                         material_name = material.name
                 if material_name:
-                    messages.append(unlink_path(directory / material_name, label="prompt"))
+                    material_dest = directory / material_name
+                    _require_confined(material_dest, root)
+                    messages.append(unlink_path(material_dest, label="prompt"))
                 messages.append(unlink_path(dest, label="prompt"))
         elif kind == "mcp":
             for item in _mcp_agents(agents):
                 path = mcp_config_path(item, workspace, global_scope=global_scope)
+                _require_confined(path, root)
                 messages.append(remove_mcp_server(path, link_name))
         elif kind == "package":
-            messages.append(unlink_path(workspace / ".abom" / link_name, label="package"))
+            destination = workspace / ".abom" / link_name
+            _require_confined(destination, root)
+            messages.append(unlink_path(destination, label="package"))
         else:
             # Fall back to clearing known locations when kind is unknown.
             for directory in skill_dirs("all", workspace):
-                messages.append(unlink_path(directory / link_name, label="skill"))
+                destination = directory / link_name
+                _require_confined(destination, root)
+                messages.append(unlink_path(destination, label="skill"))
             for item in ("cursor", "claude"):
                 path = mcp_config_path(item, workspace, global_scope=global_scope)
+                _require_confined(path, root)
                 messages.append(remove_mcp_server(path, link_name))
     except WireError as exc:
         raise AbomError(str(exc)) from exc
 
+    _require_confined(workspace / ".abom" / "project.json", root)
     remove_tool_wire(workspace, name)
     messages.append(f"removed wire for {name} from {workspace}")
     return "\n".join(messages)
@@ -1051,11 +1193,11 @@ def cmd_tap_remove(name: str) -> str:
 
 
 def cmd_update() -> list[str]:
-    """Refresh the public catalog and remote taps. Does not upgrade installed checkouts."""
+    """Refresh the public catalog, advisory feed, and remote taps. Does not upgrade installed checkouts."""
     try:
-        lines = [refresh_core_catalog()]
+        lines = [refresh_core_catalog(), refresh_advisory_feed()]
         taps = update_taps()
-    except (RecipeError, TapError) as exc:
+    except (RecipeError, AdvisoryError, TapError) as exc:
         raise AbomError(str(exc)) from exc
     lines.extend(line for line in taps if line != "no remote taps to update")
     return lines
@@ -1225,7 +1367,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write MCP config under the home directory",
     )
 
-    sub.add_parser("update", help="Refresh the remote recipe catalog and private taps")
+    sub.add_parser(
+        "update", help="Refresh the remote recipe catalog, advisory feed, and private taps"
+    )
     upgrade_parser = sub.add_parser(
         "upgrade", help="Move installed recipe checkouts to the recipe ref"
     )
@@ -1394,16 +1538,23 @@ def _load_recipe(name: str) -> Recipe:
 
 
 def _inspect_named(name: str):
-    recipe = _load_recipe(name)
     policy = _policy_for()
-    link = _active_link(recipe.name)
+    receipt = _read_receipt(name)
+    try:
+        safe_name = validate_tool_name(name)
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
+    link = _active_link(safe_name)
     if link.exists() or link.is_symlink():
         checkout = link.resolve() if link.is_symlink() else link
-        receipt = _read_receipt(name)
+        recipe = _recipe_for_installed(safe_name, receipt)
+        if recipe is None:
+            raise AbomError(f"tool '{safe_name}' has no catalog recipe or receipt to inspect")
         commit = receipt.get("commit") if receipt else None
         if not isinstance(commit, str):
             commit = _checkout_commit(checkout)
         return inspect_material(recipe, checkout, commit=commit, policy=policy)
+    recipe = _load_recipe(safe_name)
     with tempfile.TemporaryDirectory(prefix="abom-check-") as temporary:
         destination = Path(temporary) / recipe.name
         _clone_recipe(recipe, destination)
@@ -1412,9 +1563,24 @@ def _inspect_named(name: str):
 
 
 def _clone_recipe(recipe: Recipe, destination: Path) -> None:
-    run_git(["clone", "--depth", "1", "--branch", recipe.ref, recipe.git, str(destination)])
-    if recipe.path is not None and not (destination / recipe.path).exists():
-        raise AbomError(f"recipe '{recipe.name}' path '{recipe.path}' was not found after clone")
+    try:
+        validate_git_url(recipe.git)
+        ref = validate_git_ref(recipe.ref, recipe_name=recipe.name)
+    except RecipeError as exc:
+        raise AbomError(str(exc)) from exc
+    if is_commit_ref(ref):
+        _clone_at_commit(recipe.git, ref, destination)
+    else:
+        run_git(["clone", "--depth", "1", "--branch", ref, recipe.git, str(destination)])
+    if recipe.path is not None:
+        material = (destination / recipe.path).resolve(strict=False)
+        root = destination.resolve(strict=False)
+        if material != root and root not in material.parents:
+            raise AbomError(f"recipe '{recipe.name}' path '{recipe.path}' leaves the checkout")
+        if not material.exists():
+            raise AbomError(
+                f"recipe '{recipe.name}' path '{recipe.path}' was not found after clone"
+            )
 
 
 def _clone_at_commit(git_url: str, commit: str, destination: Path) -> None:
@@ -1422,6 +1588,8 @@ def _clone_at_commit(git_url: str, commit: str, destination: Path) -> None:
         validate_git_url(git_url)
     except RecipeError as exc:
         raise AbomError(str(exc)) from exc
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
+        raise AbomError(f"invalid commit '{commit}'")
     destination.mkdir(parents=True, exist_ok=False)
     run_git(["init"], cwd=destination)
     run_git(["remote", "add", "origin", git_url], cwd=destination)
@@ -1433,7 +1601,18 @@ def _upgrade_one(name: str) -> str:
     receipt = _read_receipt(name)
     if receipt is None:
         raise AbomError(f"tool '{name}' has no receipt; only catalog installs can be upgraded")
-    recipe = _recipe_from_receipt(receipt)
+    try:
+        recipe = _load_recipe(name)
+    except AbomError:
+        recipe = _recipe_from_receipt(receipt)
+    else:
+        receipt_git = receipt.get("git")
+        if (
+            isinstance(receipt_git, str)
+            and receipt_git.strip()
+            and receipt_git.strip() != recipe.git
+        ):
+            raise AbomError(f"catalog git for '{name}' does not match the installed receipt")
     if not _active_link(name).exists() and not _active_link(name).is_symlink():
         raise AbomError(f"tool '{name}' is not installed")
     old_commit = receipt.get("commit")
@@ -1458,6 +1637,24 @@ def _material_root(name: str, checkout: Path) -> Path:
     if not material.exists() and not material.is_symlink():
         raise AbomError(f"installed recipe '{name}' is missing path '{subpath}'")
     return material
+
+
+def _recipe_for_installed(name: str, receipt: dict | None) -> Recipe | None:
+    if receipt and receipt.get("git") and receipt.get("kind"):
+        try:
+            return _recipe_from_receipt(receipt)
+        except AbomError:
+            pass
+    try:
+        return _load_recipe(name)
+    except AbomError:
+        return None
+
+
+def _installed_material(name: str, checkout: Path, recipe: Recipe | None) -> Path:
+    if recipe is not None:
+        return _tree_material(checkout, recipe.path)
+    return _material_root(name, checkout)
 
 
 def _recipe_from_receipt(receipt: dict) -> Recipe:

@@ -10,6 +10,7 @@ __pycache__/
 .Python
 build/
 site/
+reports/weekly/
 develop-eggs/
 dist/
 downloads/
@@ -209,6 +210,9 @@ tempCodeRunnerFile.py
 
 # PyPI configuration file
 .pypirc
+
+# Catalog signing seed. Never commit this file.
+.abom-signing-key
 
 # Marimo
 marimo/_static/

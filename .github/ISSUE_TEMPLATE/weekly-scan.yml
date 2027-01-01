@@ -1,0 +1,30 @@
+name: Weekly scan report
+description: Submit the local weekly SkillSpector report for catalog skills.
+title: "[weekly-scan] "
+labels: ["weekly-scan"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Run `python scripts/weekly_skillspector.py` on a maintainer machine, then paste `reports/weekly/<date>/report.md`.
+        This issue is a report. Publish an advisory only after a finding is confirmed.
+  - type: input
+    id: date
+    attributes:
+      label: Scan date
+      placeholder: 2026-12-30
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Paste reports/weekly/<date>/report.md
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: followup
+    attributes:
+      label: Follow-up
+      description: Recipes that need an advisory, a catalog pin, or a false-positive note.

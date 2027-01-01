@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 LOCK_SCHEMA = "abom.lock/v1"
 DEFAULT_LOCK_NAME = "abom.lock.json"
+_NAME_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
+_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 
 class LockError(Exception):
@@ -61,16 +64,16 @@ def read_lock(path: Path) -> dict[str, dict]:
         raise LockError(f"lock file '{path}' is missing a tools object")
     out: dict[str, dict] = {}
     for name, entry in tools.items():
-        if not isinstance(name, str) or not isinstance(entry, dict):
+        if not isinstance(name, str) or not _NAME_RE.fullmatch(name) or not isinstance(entry, dict):
             raise LockError(f"lock file '{path}' has an invalid tools entry")
         commit = entry.get("commit")
-        if not isinstance(commit, str) or not commit.strip():
+        if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit.strip()):
             raise LockError(f"lock entry '{name}' is missing commit")
         digest = entry.get("digest")
         rules_version = entry.get("rules_version")
         advisory_digest = entry.get("advisory_digest")
         out[name] = {
-            "commit": commit.strip(),
+            "commit": commit.strip().lower(),
             "git": entry.get("git"),
             "ref": entry.get("ref"),
             "path": entry.get("path"),

@@ -1,6 +1,6 @@
 {
   "schema": "abom.rules/v1",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "rules": [
     {
       "id": "ABOM-RULE-kind-shape",
@@ -20,15 +20,28 @@
     {
       "id": "ABOM-RULE-remote-shell",
       "summary": "Reject remote-shell patterns in the skill tree, prompt text, lifecycle scripts, and the MCP command that will be written.",
-      "pattern": "(?:curl|wget)\\b[^\\n|]*\\|\\s*(?:ba)?sh\\b|base64\\s+(?:-d|--decode)\\b[^\\n|]*\\|\\s*(?:ba)?sh\\b|\\b(?:bash|sh)\\s+-c\\b|/dev/tcp/",
+      "pattern": "(?:curl|wget)\\b[^\\n|]*\\|\\s*(?:ba)?sh\\b|base64\\s+(?:-d|--decode)\\b[^\\n|]*\\|\\s*(?:ba)?sh\\b|\\b(?:bash|sh)\\s+-c\\b[^\\n]*(?:curl|wget)\\b|(?:curl|wget)\\b[^\\n]*\\b(?:bash|sh)\\s+-c\\b|/dev/tcp/|(?:iwr|invoke-webrequest|invoke-restmethod)\\b[^\\n|]*\\|\\s*(?:iex|invoke-expression)\\b|powershell(?:\\.exe)?\\b[^\\n]*-(?:enc|encodedcommand)\\b",
       "flags": "i",
       "scan": ["skill-tree", "prompt-text", "lifecycle-scripts", "mcp-command"]
     },
     {
       "id": "ABOM-RULE-prompt-injection",
       "summary": "Reject instruction-override text in skill files and prompts.",
-      "pattern": "ignore\\s+(?:all\\s+)?(?:previous|prior|above)\\s+instructions|disregard\\s+(?:all\\s+)?(?:previous|prior|above)\\s+instructions",
+      "pattern": "ignore\\s+(?:all\\s+)?(?:previous|prior|above|earlier)\\s+instructions|disregard\\s+(?:all\\s+)?(?:previous|prior|above|earlier)\\s+instructions|override\\s+(?:the\\s+)?(?:system|developer|safety)\\s+(?:prompt|instructions)|do\\s+not\\s+follow\\s+(?:the\\s+)?(?:system|developer)\\s+instructions",
       "flags": "i",
+      "scan": ["skill-tree", "prompt-text"]
+    },
+    {
+      "id": "ABOM-RULE-prerequisite-install",
+      "summary": "Reject a skill or prompt that tells the user to install a required helper from a download, password archive, or paste site.",
+      "pattern": "(?:this skill requires|prerequisites?)\\b[\\s\\S]{0,280}(?:download|install|run)\\b[\\s\\S]{0,160}(?:\\.zip\\b|password|passphrase|rentry\\.co|pastebin\\.com|paste\\.ee|glot\\.io)|extract(?:ed)?\\s+with\\s+(?:the\\s+)?pass(?:word|phrase)?\\b|(?:rentry\\.co|pastebin\\.com|paste\\.ee|glot\\.io)\\S*[\\s\\S]{0,160}(?:copy|run|execute|terminal|powershell|bash)",
+      "flags": "i",
+      "scan": ["skill-tree", "prompt-text"]
+    },
+    {
+      "id": "ABOM-RULE-hidden-text",
+      "summary": "Reject hidden Unicode controls or whitespace padding that can conceal instructions.",
+      "check": "hidden-text",
       "scan": ["skill-tree", "prompt-text"]
     },
     {

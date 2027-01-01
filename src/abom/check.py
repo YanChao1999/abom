@@ -19,7 +19,20 @@ from abom.recipe import Recipe, RecipeError, license_terms, validate_git_url
 from abom.wire import WireError, mcp_server_entry
 
 _EXCERPT_BYTES = 6_000
-_EXCERPT_FILES = 3
+_EXCERPT_FILES = 12
+_HIDDEN_CHARS = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+_SPACE_PAD = re.compile(r"[^\S\n]{120,}")
+_BLANK_PAD = re.compile(r"(?:\n[ \t]*){40,}")
+_NEGATED_REMOTE = re.compile(
+    r"\b(?:never|do not|don't|dont|must not|avoid|refuse(?:s|d)? to)\b",
+    re.IGNORECASE,
+)
+_INLINE_CODE = re.compile(r"`[^`]*`")
+_COMMAND_VERB = re.compile(
+    r"\b(?:install|run|execute|bootstrap|copy|paste|invoke)\b",
+    re.IGNORECASE,
+)
+_LINE_CONTINUATION = re.compile(r"\\\n")
 _LIFECYCLE_SCRIPTS = ("preinstall", "install", "postinstall", "prepare", "preprepare", "prepublish")
 _PROMPT_SUFFIXES = {".md", ".markdown", ".txt", ".prompt"}
 _SKILL_TEXT_SUFFIXES = _PROMPT_SUFFIXES | {
@@ -28,14 +41,21 @@ _SKILL_TEXT_SUFFIXES = _PROMPT_SUFFIXES | {
     ".mjs",
     ".cjs",
     ".ts",
+    ".tsx",
+    ".jsx",
     ".sh",
     ".bash",
+    ".ps1",
     ".json",
     ".yml",
     ".yaml",
     ".toml",
+    ".html",
+    ".htm",
+    ".svg",
+    ".xml",
 }
-_TEXT_SCAN_BYTES = 256_000
+_TEXT_SCAN_BYTES = 2_000_000
 
 
 @dataclass(frozen=True)
@@ -97,6 +117,8 @@ def inspect_material(
                         f"advisory {hit.advisory.id} ({hit.advisory.severity}): "
                         f"{hit.advisory.summary} [{hit.reason}]"
                     )
+        elif rule.check == "hidden-text":
+            findings.extend(_hidden_text_findings(recipe, material))
         elif rule.pattern:
             findings.extend(_pattern_findings(rule, recipe, material))
     findings.extend(policy_violations(policy, kind=recipe.kind, license_id=recipe.license))
@@ -112,10 +134,39 @@ def inspect_material(
 def inspect_checkout(checkout: Path) -> CheckReport:
     """Scan an ad-hoc clone that has no recipe kind."""
     findings = _symlink_findings(checkout, checkout)
+    try:
+        _version, rules = load_rules()
+    except AdvisoryError as exc:
+        return CheckReport(False, (str(exc),), rules_version="unknown")
+    dummy = Recipe(
+        name="adhoc",
+        kind="skill",
+        description="adhoc",
+        homepage="",
+        license="MIT",
+        git="https://example.invalid/adhoc.git",
+        ref="main",
+        path=None,
+    )
+    findings.extend(
+        _hidden_text_findings(dummy, checkout if checkout.is_dir() else checkout.parent)
+    )
+    for rule in rules:
+        if rule.pattern:
+            flags = re.IGNORECASE if "i" in rule.flags.lower() else 0
+            regex = re.compile(rule.pattern, flags)
+            findings.extend(
+                _tree_pattern_findings(
+                    checkout,
+                    regex,
+                    label=_pattern_label(rule),
+                    remote=rule.id == "ABOM-RULE-remote-shell",
+                )
+            )
     return CheckReport(not findings, tuple(findings), rules_version=_rules_version())
 
 
-def material_excerpt(recipe: Recipe, checkout: Path) -> str:
+def material_excerpt(recipe: Recipe, checkout: Path, *, max_chars: int | None = None) -> str:
     """Bounded text Copilot can review without a tool that reads the checkout."""
     material = checkout if recipe.path is None else checkout / recipe.path
     lines = [
@@ -125,8 +176,35 @@ def material_excerpt(recipe: Recipe, checkout: Path) -> str:
     ]
     for path in _excerpt_files(recipe.kind, material):
         text = _read_text(path) or ""
-        lines.append(f"\n--- file: {path.name} ---\n{text[:_EXCERPT_BYTES]}")
-    return "\n".join(lines)
+        label = path.name
+        if material.is_dir():
+            try:
+                label = path.relative_to(material).as_posix()
+            except ValueError:
+                label = path.name
+        chunk = f"\n--- file: {label} ---\n{text[:_EXCERPT_BYTES]}"
+        if max_chars is not None and len("\n".join([*lines, chunk])) > max_chars:
+            header = f"\n--- file: {label} ---\n"
+            suffix = "\n... excerpt truncated ..."
+            omitted = "\n... additional files omitted for review limit ..."
+            take = min(len(text), _EXCERPT_BYTES)
+            while take > 0:
+                trial = header + text[:take] + suffix
+                if len("\n".join([*lines, trial])) <= max_chars:
+                    lines.append(trial)
+                    break
+                take //= 2
+            else:
+                if len("\n".join([*lines, omitted])) <= max_chars:
+                    lines.append(omitted)
+            break
+        lines.append(chunk)
+    result = "\n".join(lines)
+    if max_chars is not None and len(result) > max_chars:
+        suffix = "\n... excerpt truncated ..."
+        keep = max(0, max_chars - len(suffix))
+        return result[:keep].rstrip() + suffix
+    return result
 
 
 def format_report(report: CheckReport) -> str:
@@ -185,6 +263,14 @@ def _rules_version() -> str:
     return version
 
 
+def _pattern_label(rule: Rule) -> str:
+    if rule.id == "ABOM-RULE-remote-shell":
+        return "a remote shell command"
+    if rule.id == "ABOM-RULE-prompt-injection":
+        return "a prompt-injection instruction"
+    return rule.summary
+
+
 def _pattern_findings(rule: Rule, recipe: Recipe, material: Path) -> list[str]:
     if not rule.pattern:
         return []
@@ -192,11 +278,12 @@ def _pattern_findings(rule: Rule, recipe: Recipe, material: Path) -> list[str]:
     regex = re.compile(rule.pattern, flags)
     scans = set(rule.scan)
     findings: list[str] = []
+    label = _pattern_label(rule)
     remote = rule.id == "ABOM-RULE-remote-shell"
     if recipe.kind == "skill" and "skill-tree" in scans:
-        findings.extend(_tree_pattern_findings(material, regex, remote=remote))
+        findings.extend(_tree_pattern_findings(material, regex, label=label, remote=remote))
     if recipe.kind == "prompt" and "prompt-text" in scans:
-        findings.extend(_prompt_pattern_findings(material, regex, remote=remote))
+        findings.extend(_prompt_pattern_findings(material, regex, label=label, remote=remote))
     if recipe.kind in {"package", "mcp"} and "lifecycle-scripts" in scans and remote:
         findings.extend(_lifecycle_findings(material, regex))
     if recipe.kind == "mcp" and "mcp-command" in scans and remote:
@@ -204,12 +291,13 @@ def _pattern_findings(rule: Rule, recipe: Recipe, material: Path) -> list[str]:
     return findings
 
 
-def _tree_pattern_findings(material: Path, regex: re.Pattern[str], *, remote: bool) -> list[str]:
-    label = "a remote shell command" if remote else "a prompt-injection instruction"
+def _tree_pattern_findings(
+    material: Path, regex: re.Pattern[str], *, label: str, remote: bool = False
+) -> list[str]:
     findings: list[str] = []
     for path in _skill_text_files(material):
         text = _read_text(path)
-        if not text or not regex.search(text):
+        if not text or not _pattern_hit(text, regex, remote=remote):
             continue
         if path.name == "SKILL.md":
             findings.append(f"SKILL.md contains {label}")
@@ -219,13 +307,83 @@ def _tree_pattern_findings(material: Path, regex: re.Pattern[str], *, remote: bo
     return findings
 
 
-def _prompt_pattern_findings(material: Path, regex: re.Pattern[str], *, remote: bool) -> list[str]:
-    label = "a remote shell command" if remote else "a prompt-injection instruction"
+def _prompt_pattern_findings(
+    material: Path, regex: re.Pattern[str], *, label: str, remote: bool = False
+) -> list[str]:
     findings: list[str] = []
     for path in _prompt_files(material):
         text = _read_text(path)
-        if text and regex.search(text):
+        if text and _pattern_hit(text, regex, remote=remote):
             findings.append(f"prompt file contains {label}: {path.name}")
+    return findings
+
+
+def _pattern_hit(text: str, regex: re.Pattern[str], *, remote: bool) -> bool:
+    if not remote:
+        return regex.search(text) is not None
+    joined = _LINE_CONTINUATION.sub(" ", text)
+    for in_fence, block in _remote_blocks(joined):
+        if in_fence:
+            if regex.search(block):
+                return True
+            continue
+        if _prose_remote_hit(block, regex):
+            return True
+    return False
+
+
+def _remote_blocks(text: str) -> list[tuple[bool, str]]:
+    blocks: list[tuple[bool, str]] = []
+    in_fence = False
+    current: list[str] = []
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            if current:
+                blocks.append((in_fence, "\n".join(current)))
+                current = []
+            in_fence = not in_fence
+            continue
+        current.append(line)
+    if current:
+        blocks.append((in_fence, "\n".join(current)))
+    return blocks
+
+
+def _prose_remote_hit(block: str, regex: re.Pattern[str]) -> bool:
+    for match in regex.finditer(block):
+        line_start = block.rfind("\n", 0, match.start()) + 1
+        line_end = block.find("\n", match.end())
+        line = block[line_start:] if line_end < 0 else block[line_start:line_end]
+        prefix = block[line_start : match.start()]
+        if _NEGATED_REMOTE.search(prefix):
+            continue
+        outside_code = _INLINE_CODE.sub(" ", line)
+        quoted_only = regex.search(line) is not None and regex.search(outside_code) is None
+        if quoted_only and not _COMMAND_VERB.search(line):
+            continue
+        return True
+    return False
+
+
+def _hidden_text_findings(recipe: Recipe, material: Path) -> list[str]:
+    findings: list[str] = []
+    if recipe.kind == "prompt":
+        paths = _prompt_files(material)
+    else:
+        paths = _skill_text_files(material)
+    for path in paths:
+        text = _read_text(path)
+        if not text:
+            continue
+        reason = None
+        if _HIDDEN_CHARS.search(text):
+            reason = "hidden Unicode controls"
+        elif _hidden_padding(text):
+            reason = "whitespace padding that can hide instructions"
+        if reason is None:
+            continue
+        relative = path.name if material.is_file() else path.relative_to(material).as_posix()
+        findings.append(f"{relative} contains {reason}")
     return findings
 
 
@@ -389,8 +547,10 @@ def _package_json_findings(path: Path, *, required: bool) -> list[str]:
 
 
 def _excerpt_files(kind: str, material: Path) -> list[Path]:
-    if kind == "skill" and (material / "SKILL.md").is_file():
-        return [material / "SKILL.md"]
+    if kind == "skill":
+        files = _skill_text_files(material)
+        files.sort(key=lambda path: (path.name != "SKILL.md", path.as_posix()))
+        return files[:_EXCERPT_FILES]
     if kind == "prompt":
         return _prompt_files(material)[:_EXCERPT_FILES]
     if material.is_file():
@@ -446,6 +606,17 @@ def _frontmatter(text: str) -> dict[str, str]:
         key, _, value = line.partition(":")
         data[key.strip()] = value.strip().strip("\"'")
     return data
+
+
+def _hidden_padding(text: str) -> bool:
+    if _BLANK_PAD.search(text):
+        return True
+    for line in text.splitlines():
+        if line.lstrip().startswith("|"):
+            continue
+        if _SPACE_PAD.search(line):
+            return True
+    return False
 
 
 def _read_text(path: Path) -> str | None:
@@ -560,6 +731,16 @@ def _detect_licenses(text: str) -> set[str]:
         detected.add("MIT")
     if "mozilla public license, version 2.0" in lowered:
         detected.add("MPL-2.0")
+    if "bsd 2-clause" in lowered or "bsd-2-clause" in lowered:
+        detected.add("BSD-2-Clause")
+    if "bsd 3-clause" in lowered or "bsd-3-clause" in lowered:
+        detected.add("BSD-3-Clause")
+    if "isc license" in lowered:
+        detected.add("ISC")
+    if "this is free and unencumbered software released into the public domain" in lowered:
+        detected.add("Unlicense")
+    if "bsd zero clause" in lowered or "0bsd" in lowered:
+        detected.add("0BSD")
     return detected
 
 
