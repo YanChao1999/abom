@@ -111,6 +111,7 @@ abom update
 abom upgrade anthropics-skill-creator
 abom lock --check
 abom audit
+abom scan
 abom sync
 abom unuse anthropics-skill-creator
 abom rollback anthropics-skill-creator
@@ -166,6 +167,7 @@ By default the client refreshes the public https feed and requires `advisories.j
 - `abom lock` / `abom lock --check`: write or verify `abom.lock.json` (commit, material digest, rules version, advisory feed digest). `--check` looks at the stored tree for that commit.
 - `abom sync [--lock-file …]`: install any missing locked commit. Other commits already in the store are left in place.
 - `abom audit [--lock-file …]`: replay advisories and `.abom/policy.json` against the lock. Does not clone or reinstall.
+- `abom scan [workspace] [--strict] [--json]`: discover skills, prompts, and MCP configs already in the workspace, including nested agent directories. Marks each item managed when it is an abom symlink or an MCP command that launches the abom store. Runs the existing skill and prompt checks, and flags unpinned `npx` / `uvx` launchers. `--strict` fails when any discovered item is unmanaged.
 - `abom tap list` / `abom tap add <name> <source>` / `abom tap update [name]` / `abom tap remove <name>`: manage path, `https://…json`, or git catalog taps over the public `core` trust root.
 - `abom catalogs`: list named catalog sources (core, taps, private, extras) and the trust root.
 - `abom recipes [query]`: list recipes, optionally filtered by name, kind, or description.
