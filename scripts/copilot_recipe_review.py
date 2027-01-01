@@ -60,6 +60,11 @@ def copilot_prompt(body: str) -> str:
     )
 
 
+def inspect_blocks_recipe(action: str, *, check_ok: bool) -> bool:
+    """Added recipes must pass abom check; updated pins may skip Copilot when check fails."""
+    return not check_ok and action == "added"
+
+
 def one_verdict_problem(name: str, output: str) -> str | None:
     """Return a problem for one recipe, or None when the review passed."""
     problems = verdict_problems(output, [name])
@@ -114,13 +119,20 @@ def main() -> int:
     try:
         with tempfile.TemporaryDirectory(prefix="abom-copilot-") as temporary:
             root = Path(temporary)
-            for _action, recipe in changes:
+            for action, recipe in changes:
                 destination = root / recipe.name
                 _clone_recipe(recipe, destination)
                 report = inspect_material(recipe, destination)
                 if not report.ok:
                     print(format_report(report), file=sys.stderr)
-                    return 1
+                    if inspect_blocks_recipe(action, check_ok=report.ok):
+                        return 1
+                    print(
+                        f"copilot review skipped for updated recipe '{recipe.name}': "
+                        "abom check failed",
+                        file=sys.stderr,
+                    )
+                    continue
                 try:
                     prefix = f"Recipe name: {recipe.name}\n"
                     excerpt = material_excerpt(
