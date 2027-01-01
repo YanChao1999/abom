@@ -21,6 +21,7 @@ from abom.advisory import (
     refresh_advisory_feed,
 )
 from abom.check import format_report, inspect_checkout, inspect_material, report_to_dict
+from abom.discover import format_scan, scan_to_dict, scan_workspace
 from abom.lockfile import (
     LockError,
     default_lock_path,
@@ -1087,6 +1088,25 @@ def cmd_sync(lock_file: Path | None = None) -> list[str]:
     return lines
 
 
+def cmd_scan(
+    workspace: str | None = None,
+    *,
+    strict: bool = False,
+    as_json: bool = False,
+) -> str:
+    try:
+        root = Path(workspace).expanduser().resolve(strict=False) if workspace else find_workspace()
+    except ProjectError as exc:
+        raise AbomError(str(exc)) from exc
+    if not root.is_dir():
+        raise AbomError(f"workspace '{root}' is not a directory")
+    report = scan_workspace(root, strict=strict)
+    text = json.dumps(scan_to_dict(report), indent=2) + "\n" if as_json else format_scan(report)
+    if not report.ok:
+        raise AbomError(text.rstrip("\n"))
+    return text.rstrip("\n") if as_json else text
+
+
 def cmd_audit(lock_file: Path | None = None) -> str:
     """Replay advisories and project policy against a lock file. Does not install."""
     path = (lock_file or default_lock_path()).expanduser()
@@ -1398,6 +1418,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit_parser.add_argument("--lock-file", type=Path, help="Lock file path")
 
+    scan_parser = sub.add_parser(
+        "scan",
+        help="Discover skills, prompts, and MCP configs in the workspace and check them",
+    )
+    scan_parser.add_argument(
+        "workspace",
+        nargs="?",
+        help="Workspace root; omit to use the nearest workspace from cwd",
+    )
+    scan_parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Fail when a discovered material is not managed by abom",
+    )
+    scan_parser.add_argument("--json", action="store_true", help="Print an abom.scan/v1 report")
+
     sub.add_parser("catalogs", help="List merged catalog taps and the private catalogs directory")
 
     tap_parser = sub.add_parser("tap", help="Manage private catalog taps over the public core root")
@@ -1505,6 +1541,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(line)
         elif args.command == "audit":
             print(cmd_audit(args.lock_file))
+        elif args.command == "scan":
+            print(cmd_scan(args.workspace, strict=args.strict, as_json=args.json), end="")
+            if args.json:
+                print()
         elif args.command == "catalogs":
             for line in cmd_catalogs():
                 print(line)

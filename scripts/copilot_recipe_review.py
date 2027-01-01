@@ -61,8 +61,9 @@ def copilot_prompt(body: str) -> str:
 
 
 def inspect_blocks_recipe(action: str, *, check_ok: bool) -> bool:
-    """Added recipes must pass abom check; updated pins may skip Copilot when check fails."""
-    return not check_ok and action == "added"
+    """Added and updated recipes must pass abom check before merge."""
+    del action
+    return not check_ok
 
 
 def one_verdict_problem(name: str, output: str) -> str | None:
@@ -127,12 +128,6 @@ def main() -> int:
                     print(format_report(report), file=sys.stderr)
                     if inspect_blocks_recipe(action, check_ok=report.ok):
                         return 1
-                    print(
-                        f"copilot review skipped for updated recipe '{recipe.name}': "
-                        "abom check failed",
-                        file=sys.stderr,
-                    )
-                    continue
                 if not recipe_needs_copilot_review(action, base_entry, head_entry):
                     print(
                         f"copilot review skipped for '{recipe.name}': commit pin or metadata only",

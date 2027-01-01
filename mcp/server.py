@@ -31,6 +31,7 @@ from abom.cli import (
     cmd_recipes,
     cmd_remove,
     cmd_rollback,
+    cmd_scan,
     cmd_search,
     cmd_show,
     cmd_sync,
@@ -53,6 +54,7 @@ _READ_TOOLS = {
     "check_recipe",
     "search_installed",
     "audit_lock",
+    "scan_workspace",
     "list_taps",
 }
 
@@ -250,6 +252,20 @@ _TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "scan_workspace",
+        "description": "Discover skills, prompts, and MCP configs in the nearest workspace and check them.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "strict": {
+                    "type": "boolean",
+                    "description": "Fail when a discovered material is not managed by abom",
+                }
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "list_taps",
         "description": "List the public core trust root and registered private catalog taps.",
         "inputSchema": {
@@ -438,6 +454,9 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         lock_file = arguments.get("lock_file")
         path = Path(lock_file).expanduser() if isinstance(lock_file, str) and lock_file else None
         return cmd_audit(path)
+    if name == "scan_workspace":
+        strict = arguments.get("strict") is True
+        return cmd_scan(strict=strict)
     if name == "list_taps":
         return "\n".join(cmd_tap_list())
     if name == "add_tap":

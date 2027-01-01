@@ -54,5 +54,6 @@ public key is committed as `src/abom/catalog.pub`.
 A pull request that adds or edits `src/abom/recipes.json` still runs the
 catalog validator. Copilot review runs only for new recipes or when
 `source.git`, `source.path`, `kind`, or `license` changes; commit pins rely on
-`abom check`. Copilot sees the skill text files, not only the first page of
-`SKILL.md`. That review does not replace the weekly SkillSpector report.
+`abom check`, and a failed check fails the job. Copilot sees the skill text
+files, not only the first page of `SKILL.md`. That review does not replace the
+weekly SkillSpector report.
