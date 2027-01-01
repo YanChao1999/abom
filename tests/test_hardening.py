@@ -60,3 +60,16 @@ def test_core_parse_requires_pins() -> None:
     text = json.dumps({"schema": "abom.catalog/v1", "recipes": [_core_entry()]})
     recipes, _raw = parse_catalog(text, "core", core=True)
     assert recipes["core-skill"].ref == PIN
+
+
+def test_https_redirect_handler_rejects_plain_http() -> None:
+    import urllib.request
+
+    from abom.net import FetchError, _HttpsOnlyRedirectHandler
+
+    handler = _HttpsOnlyRedirectHandler()
+    request = urllib.request.Request("https://example.com/catalog.json")
+    with pytest.raises(FetchError, match="https"):
+        handler.redirect_request(
+            request, None, 302, "Found", {}, "http://example.com/catalog.json"
+        )

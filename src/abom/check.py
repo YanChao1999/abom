@@ -24,11 +24,15 @@ _HIDDEN_CHARS = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206
 _SPACE_PAD = re.compile(r"[^\S\n]{120,}")
 _BLANK_PAD = re.compile(r"(?:\n[ \t]*){40,}")
 _NEGATED_REMOTE = re.compile(
-    r"\b(?:never|do not|don't|dont|avoid|refuse|without)\b",
+    r"\b(?:never|do not|don't|dont|must not|avoid|refuse(?:s|d)? to)\b",
     re.IGNORECASE,
 )
 _INLINE_CODE = re.compile(r"`[^`]*`")
-_COMMAND_VERB = re.compile(r"\b(?:install|run|execute)\b", re.IGNORECASE)
+_COMMAND_VERB = re.compile(
+    r"\b(?:install|run|execute|bootstrap|copy|paste|invoke)\b",
+    re.IGNORECASE,
+)
+_LINE_CONTINUATION = re.compile(r"\\\n")
 _LIFECYCLE_SCRIPTS = ("preinstall", "install", "postinstall", "prepare", "preprepare", "prepublish")
 _PROMPT_SUFFIXES = {".md", ".markdown", ".txt", ".prompt"}
 _SKILL_TEXT_SUFFIXES = _PROMPT_SUFFIXES | {
@@ -317,19 +321,47 @@ def _prompt_pattern_findings(
 def _pattern_hit(text: str, regex: re.Pattern[str], *, remote: bool) -> bool:
     if not remote:
         return regex.search(text) is not None
+    joined = _LINE_CONTINUATION.sub(" ", text)
+    for in_fence, block in _remote_blocks(joined):
+        if in_fence:
+            if regex.search(block):
+                return True
+            continue
+        if _prose_remote_hit(block, regex):
+            return True
+    return False
+
+
+def _remote_blocks(text: str) -> list[tuple[bool, str]]:
+    blocks: list[tuple[bool, str]] = []
     in_fence = False
+    current: list[str] = []
     for line in text.splitlines():
         if line.strip().startswith("```"):
+            if current:
+                blocks.append((in_fence, "\n".join(current)))
+                current = []
             in_fence = not in_fence
             continue
-        candidate = line
-        if not in_fence:
-            outside_code = _INLINE_CODE.sub(" ", line)
-            quoted_only = regex.search(line) is not None and regex.search(outside_code) is None
-            if quoted_only and not _COMMAND_VERB.search(line):
-                candidate = outside_code
-        if regex.search(candidate) and not _NEGATED_REMOTE.search(line):
-            return True
+        current.append(line)
+    if current:
+        blocks.append((in_fence, "\n".join(current)))
+    return blocks
+
+
+def _prose_remote_hit(block: str, regex: re.Pattern[str]) -> bool:
+    for match in regex.finditer(block):
+        line_start = block.rfind("\n", 0, match.start()) + 1
+        line_end = block.find("\n", match.end())
+        line = block[line_start:] if line_end < 0 else block[line_start:line_end]
+        prefix = block[line_start : match.start()]
+        if _NEGATED_REMOTE.search(prefix):
+            continue
+        outside_code = _INLINE_CODE.sub(" ", line)
+        quoted_only = regex.search(line) is not None and regex.search(outside_code) is None
+        if quoted_only and not _COMMAND_VERB.search(line):
+            continue
+        return True
     return False
 
 
@@ -695,7 +727,7 @@ def _detect_licenses(text: str) -> set[str]:
         detected.add("CC0-1.0")
     if "apache license" in lowered and "version 2.0" in lowered:
         detected.add("Apache-2.0")
-    if "mit license" in lowered:
+    if "mit license" in lowered or "permission is hereby granted, free of charge" in lowered:
         detected.add("MIT")
     if "mozilla public license, version 2.0" in lowered:
         detected.add("MPL-2.0")

@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
-from abom.trust import TrustError, fetch_verified_text, public_key_for_env
+from abom.trust import TrustError, fetch_verified_text, key_fingerprint, public_key_for_env
 
 SCHEMA = "abom.catalog/v1"
 DEFAULT_CATALOG_URL = "https://yanchao1999.github.io/abom/recipes.json"
@@ -215,15 +215,30 @@ def _cache_digest_path(cache: Path) -> Path:
     return cache.with_suffix(".sha256")
 
 
+def _cache_key_path(cache: Path) -> Path:
+    return cache.with_suffix(".key")
+
+
+def _trusted_catalog_fingerprint() -> str | None:
+    try:
+        return key_fingerprint(public_key_for_env("ABOM_CATALOG_PUBKEY"))
+    except TrustError:
+        return None
+
+
 def _cache_is_verified(cache: Path) -> bool:
     if not _cache_is_catalog(cache):
+        return False
+    fingerprint = _trusted_catalog_fingerprint()
+    if fingerprint is None:
         return False
     try:
         expected = _cache_digest_path(cache).read_text(encoding="utf-8").strip()
         actual = hashlib.sha256(cache.read_bytes()).hexdigest()
+        recorded = _cache_key_path(cache).read_text(encoding="utf-8").strip()
     except OSError:
         return False
-    return bool(expected) and expected == actual
+    return bool(expected) and expected == actual and recorded == fingerprint
 
 
 def _cache_is_fresh(cache: Path, marker: Path, url: str) -> bool:
@@ -246,6 +261,10 @@ def _write_cache(cache: Path, marker: Path, url: str, text: str) -> None:
     marker.write_text(url + "\n", encoding="utf-8")
     digest = hashlib.sha256(cache.read_bytes()).hexdigest()
     _cache_digest_path(cache).write_text(digest + "\n", encoding="utf-8")
+    fingerprint = _trusted_catalog_fingerprint()
+    if fingerprint is None:
+        raise RecipeError("catalog public key is not usable")
+    _cache_key_path(cache).write_text(fingerprint + "\n", encoding="utf-8")
 
 
 def _fetch_catalog_text(url: str) -> str:

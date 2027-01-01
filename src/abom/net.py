@@ -12,6 +12,21 @@ class FetchError(Exception):
     pass
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect hop that would leave HTTPS, before the request is sent."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        target = str(newurl or "").strip()
+        if not target.lower().startswith("https://"):
+            raise FetchError(f"url redirected off https: {target or newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def https_open(request: urllib.request.Request, timeout: float):
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
+    return opener.open(request, timeout=timeout)
+
+
 def fetch_https_bytes(url: str, *, timeout: float, user_agent: str) -> bytes:
     """Download an https URL, refusing redirects off https and oversized bodies."""
     cleaned = url.strip()
@@ -19,7 +34,7 @@ def fetch_https_bytes(url: str, *, timeout: float, user_agent: str) -> bytes:
         raise FetchError(f"url must be https: {url}")
     request = urllib.request.Request(cleaned, headers={"User-Agent": user_agent})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with https_open(request, timeout=timeout) as response:
             final = str(response.geturl() or cleaned)
             if not final.lower().startswith("https://"):
                 raise FetchError(f"url redirected off https: {final}")

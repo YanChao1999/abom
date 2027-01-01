@@ -40,3 +40,34 @@ def test_weekly_markdown_includes_check_and_scanner_columns() -> None:
     assert "`abom-skill`" in text
     assert "pass" in text
     assert "4" in text
+
+
+def test_weekly_scan_passes_the_checked_out_commit(monkeypatch, tmp_path: Path) -> None:
+    weekly = _weekly()
+    seen: dict[str, object] = {}
+
+    def fake_clone(recipe, destination):
+        destination.mkdir(parents=True)
+        (destination / "SKILL.md").write_text("# demo\n", encoding="utf-8")
+
+    def fake_git(args, cwd=None):
+        assert args == ["rev-parse", "HEAD"]
+        return "a" * 40
+
+    def fake_inspect(recipe, checkout, commit=None, policy=None):
+        seen["commit"] = commit
+
+        class Report:
+            ok = True
+            findings = ()
+
+        return Report()
+
+    monkeypatch.setattr(weekly, "_clone_recipe", fake_clone)
+    monkeypatch.setattr(weekly, "git_stdout", fake_git)
+    monkeypatch.setattr(weekly, "inspect_material", fake_inspect)
+    monkeypatch.setattr(weekly.shutil, "which", lambda _name: None)
+    recipe = weekly.catalog_skills()[0]
+    row = weekly.scan_skill(recipe, tmp_path / "clone", tmp_path)
+    assert seen["commit"] == "a" * 40
+    assert row["abom_check"] == "pass"

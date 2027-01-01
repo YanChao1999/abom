@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,13 @@ from abom.recipe import (
     load_catalog,
     refresh_core_catalog,
 )
-from abom.trust import public_from_seed, sign_bytes
+from abom.trust import (
+    bundled_public_key,
+    key_fingerprint,
+    parse_key_hex,
+    public_from_seed,
+    sign_bytes,
+)
 
 REMOTE = "https://example.com/recipes.json"
 TEST_SEED = "11" * 32
@@ -71,6 +78,9 @@ def _write_verified_cache(cache: Path, text: str, url: str = REMOTE) -> None:
     cache.with_suffix(".url").write_text(url + "\n", encoding="utf-8")
     digest = hashlib.sha256(cache.read_bytes()).hexdigest()
     cache.with_suffix(".sha256").write_text(digest + "\n", encoding="utf-8")
+    raw = os.environ.get("ABOM_CATALOG_PUBKEY", "").strip()
+    public = parse_key_hex(raw, label="ABOM_CATALOG_PUBKEY", size=32) if raw else bundled_public_key()
+    cache.with_suffix(".key").write_text(key_fingerprint(public) + "\n", encoding="utf-8")
 
 
 def _use_remote(
@@ -99,7 +109,7 @@ def _use_remote(
     monkeypatch.setenv("ABOM_CATALOG_URL", REMOTE)
     monkeypatch.setenv("ABOM_CATALOG_TTL", ttl)
     monkeypatch.setenv("ABOM_CATALOG_PUBKEY", public_from_seed(TEST_SEED).strip())
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.https_open", urlopen)
     return calls
 
 
@@ -113,7 +123,7 @@ def test_empty_catalog_url_stays_on_packaged_copy(
     def urlopen(*_args, **_kwargs):
         raise AssertionError("catalog refresh should stay offline")
 
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.https_open", urlopen)
     assert catalog_sources()[0] == ("core", bundled_catalog_path())
     assert cmd_tap_list()[0] == "core  bundled  public trust root"
 
@@ -174,7 +184,7 @@ def test_fetch_failure_keeps_packaged_catalog(
     def urlopen(*_args, **_kwargs):
         raise OSError("offline")
 
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.https_open", urlopen)
     assert "anthropics-skill-creator" in load_catalog()
 
 
@@ -191,7 +201,7 @@ def test_fetch_failure_reuses_cache_for_the_same_url(
     def urlopen(*_args, **_kwargs):
         raise OSError("offline")
 
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.https_open", urlopen)
     assert list(load_catalog()) == ["cached-skill"]
 
 
@@ -206,7 +216,7 @@ def test_fresh_cache_skips_the_network(monkeypatch: pytest.MonkeyPatch, tmp_path
     def urlopen(*_args, **_kwargs):
         raise AssertionError("fresh cache should skip the network")
 
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.https_open", urlopen)
     assert list(load_catalog()) == ["cached-skill"]
 
 
@@ -242,7 +252,7 @@ def test_update_reports_the_packaged_catalog_when_remote_refresh_is_off(
     def urlopen(*_args, **_kwargs):
         raise AssertionError("packaged catalog should stay offline")
 
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.https_open", urlopen)
     line = refresh_core_catalog()
     assert line.startswith("core  packaged  ")
     assert line.endswith(" recipes")
@@ -256,7 +266,7 @@ def test_update_reports_a_fetch_failure(monkeypatch: pytest.MonkeyPatch, tmp_pat
     def urlopen(*_args, **_kwargs):
         raise OSError("offline")
 
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.https_open", urlopen)
     with pytest.raises(RecipeError, match="could not fetch"):
         refresh_core_catalog()
 
@@ -274,6 +284,26 @@ def test_compatible_catalog_text_refuses_other_schemas() -> None:
     bundled = bundled_catalog_path().read_text(encoding="utf-8")
     assert compatible_catalog_text(_document([], schema="abom.catalog/v2"), bundled) is None
     assert compatible_catalog_text("{", bundled) is None
+
+
+def test_cache_is_ignored_when_the_trusted_key_changes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    cache = tmp_path / "home" / "catalog-cache" / "core.json"
+    monkeypatch.setenv("ABOM_CATALOG_PUBKEY", public_from_seed(TEST_SEED).strip())
+    _write_verified_cache(cache, _document([_entry("cached-skill")]))
+    monkeypatch.setenv("ABOM_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("ABOM_CATALOG", raising=False)
+    monkeypatch.setenv("ABOM_CATALOG_URL", REMOTE)
+    monkeypatch.setenv("ABOM_CATALOG_TTL", "3600")
+    monkeypatch.setenv("ABOM_CATALOG_PUBKEY", public_from_seed("22" * 32).strip())
+
+    def urlopen(*_args, **_kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setattr("abom.net.https_open", urlopen)
+    assert "cached-skill" not in load_catalog()
+    assert "anthropics-skill-creator" in load_catalog()
 
 
 def test_unsigned_remote_catalog_keeps_packaged_copy(

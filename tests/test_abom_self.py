@@ -166,3 +166,143 @@ def test_mcp_write_target_must_stay_in_the_workspace(monkeypatch, tmp_path: Path
     )
     assert denied["result"]["isError"] is True
     assert "outside the current workspace" in denied["result"]["content"][0]["text"]
+
+
+def test_mcp_preserves_nearest_workspace_sentinel(monkeypatch, tmp_path: Path) -> None:
+    import json
+    import subprocess
+
+    workspace = tmp_path / "workspace"
+    nested = workspace / "apps" / "web"
+    nested.mkdir(parents=True)
+    (workspace / ".git").mkdir()
+    source = tmp_path / "skill"
+    source.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=source, check=True, stdout=subprocess.PIPE)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=source,
+        check=True,
+        stdout=subprocess.PIPE,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"], cwd=source, check=True, stdout=subprocess.PIPE
+    )
+    skill = source / "skills" / "demo"
+    skill.mkdir(parents=True)
+    (source / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+    (skill / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: Demo skill.\n---\n\n# Demo\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "."], cwd=source, check=True, stdout=subprocess.PIPE)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=source, check=True, stdout=subprocess.PIPE)
+    catalog = tmp_path / "recipes.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "schema": "abom.catalog/v1",
+                "recipes": [
+                    {
+                        "name": "local-skill",
+                        "kind": "skill",
+                        "description": "Local fixture.",
+                        "homepage": "https://example.com/fixture",
+                        "license": "MIT",
+                        "source": {"git": str(source), "ref": "main", "path": "skills/demo"},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ABOM_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ABOM_CATALOG", str(catalog))
+    monkeypatch.setenv("ABOM_MCP_WRITE", "1")
+    from abom.cli import cmd_install_recipe
+
+    cmd_install_recipe("local-skill")
+    monkeypatch.chdir(nested)
+    server = _load_server()
+    result = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "tools/call",
+            "params": {
+                "name": "use_tool",
+                "arguments": {"name": "local-skill", "target_repo": "."},
+            },
+        }
+    )
+    assert result["result"]["isError"] is False
+    assert (workspace / ".cursor" / "skills" / "local-skill").is_symlink()
+    assert not (nested / ".cursor" / "skills" / "local-skill").exists()
+
+
+def test_mcp_rejects_a_symlinked_cursor_directory(monkeypatch, tmp_path: Path) -> None:
+    import json
+    import subprocess
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / ".git").mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (workspace / ".cursor").symlink_to(outside)
+    source = tmp_path / "skill"
+    source.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=source, check=True, stdout=subprocess.PIPE)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=source,
+        check=True,
+        stdout=subprocess.PIPE,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"], cwd=source, check=True, stdout=subprocess.PIPE
+    )
+    skill = source / "skills" / "demo"
+    skill.mkdir(parents=True)
+    (source / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+    (skill / "SKILL.md").write_text(
+        "---\nname: demo\ndescription: Demo skill.\n---\n\n# Demo\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "."], cwd=source, check=True, stdout=subprocess.PIPE)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=source, check=True, stdout=subprocess.PIPE)
+    catalog = tmp_path / "recipes.json"
+    catalog.write_text(
+        json.dumps(
+            {
+                "schema": "abom.catalog/v1",
+                "recipes": [
+                    {
+                        "name": "local-skill",
+                        "kind": "skill",
+                        "description": "Local fixture.",
+                        "homepage": "https://example.com/fixture",
+                        "license": "MIT",
+                        "source": {"git": str(source), "ref": "main", "path": "skills/demo"},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ABOM_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ABOM_CATALOG", str(catalog))
+    monkeypatch.setenv("ABOM_MCP_WRITE", "1")
+    monkeypatch.chdir(workspace)
+    from abom.cli import cmd_install_recipe
+
+    cmd_install_recipe("local-skill")
+    server = _load_server()
+    denied = server.handle_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 22,
+            "method": "tools/call",
+            "params": {"name": "use_tool", "arguments": {"name": "local-skill"}},
+        }
+    )
+    assert denied["result"]["isError"] is True
+    assert "outside the workspace" in denied["result"]["content"][0]["text"]

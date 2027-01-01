@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -51,6 +52,10 @@ def public_key_for_env(name: str) -> bytes:
     if raw:
         return parse_key_hex(raw, label=name, size=32)
     return bundled_public_key()
+
+
+def key_fingerprint(public: bytes) -> str:
+    return hashlib.sha256(public).hexdigest()
 
 
 def signature_url(url: str) -> str:

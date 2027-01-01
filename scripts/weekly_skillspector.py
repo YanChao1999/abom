@@ -25,7 +25,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_ROOT / "src"))
 
 from abom.check import inspect_material
-from abom.cli import AbomError, _clone_recipe
+from abom.cli import AbomError, _clone_recipe, git_stdout
 from abom.recipe import Recipe, load_catalog
 
 CATALOG = _ROOT / "src" / "abom" / "recipes.json"
@@ -41,7 +41,8 @@ def catalog_skills() -> list[Recipe]:
 def scan_skill(recipe: Recipe, destination: Path, report_dir: Path) -> dict:
     _clone_recipe(recipe, destination)
     material = destination if recipe.path is None else destination / recipe.path
-    check = inspect_material(recipe, destination)
+    commit = git_stdout(["rev-parse", "HEAD"], cwd=destination)
+    check = inspect_material(recipe, destination, commit=commit)
     result: dict = {
         "name": recipe.name,
         "git": recipe.git,

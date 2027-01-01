@@ -185,7 +185,7 @@ def test_url_tap_fetches_catalog(tmp_path: Path, monkeypatch) -> None:
         def __exit__(self, *args):
             return False
 
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", lambda request, timeout=20: _Resp())
+    monkeypatch.setattr("abom.net.https_open", lambda request, timeout=20: _Resp())
     assert "added tap remote" in cmd_tap_add("remote", "https://example.com/team.json")
     cached = resolve_tap_catalog(
         {"name": "remote", "kind": "url", "url": "https://example.com/team.json"}

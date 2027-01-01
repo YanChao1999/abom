@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from abom.net import FetchError, fetch_https_text
-from abom.trust import TrustError, fetch_verified_text, public_key_for_env
+from abom.trust import TrustError, fetch_verified_text, key_fingerprint, public_key_for_env
 
 ADVISORIES_SCHEMA = "abom.advisories/v1"
 RULES_SCHEMA = "abom.rules/v1"
@@ -264,14 +264,29 @@ def _feed_digest_path(cache: Path) -> Path:
     return cache.with_suffix(".sha256")
 
 
+def _feed_key_path(cache: Path) -> Path:
+    return cache.with_suffix(".key")
+
+
+def _trusted_advisory_fingerprint() -> str | None:
+    try:
+        return key_fingerprint(public_key_for_env("ABOM_ADVISORIES_PUBKEY"))
+    except TrustError:
+        return None
+
+
 def _feed_cache_is_usable(path: Path) -> bool:
+    fingerprint = _trusted_advisory_fingerprint()
+    if fingerprint is None:
+        return False
     try:
         parse_advisories(path.read_text(encoding="utf-8"), str(path))
         expected = _feed_digest_path(path).read_text(encoding="utf-8").strip()
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        recorded = _feed_key_path(path).read_text(encoding="utf-8").strip()
     except (OSError, AdvisoryError, UnicodeError):
         return False
-    return bool(expected) and expected == actual
+    return bool(expected) and expected == actual and recorded == fingerprint
 
 
 def _feed_cache_is_fresh(cache: Path, marker: Path, url: str) -> bool:
@@ -294,6 +309,10 @@ def _write_feed_cache(cache: Path, marker: Path, url: str, text: str) -> None:
     marker.write_text(url + "\n", encoding="utf-8")
     digest = hashlib.sha256(cache.read_bytes()).hexdigest()
     _feed_digest_path(cache).write_text(digest + "\n", encoding="utf-8")
+    fingerprint = _trusted_advisory_fingerprint()
+    if fingerprint is None:
+        raise AdvisoryError("advisory public key is not usable")
+    _feed_key_path(cache).write_text(fingerprint + "\n", encoding="utf-8")
 
 
 def _resolve_remote_feed(url: str) -> Path:

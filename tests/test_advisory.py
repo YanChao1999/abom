@@ -215,7 +215,7 @@ def test_unsigned_https_advisory_feed_is_refused(
     monkeypatch.setenv("ABOM_ADVISORIES", _FEED)
     monkeypatch.setenv("ABOM_ADVISORIES_PUBKEY", public_from_seed(_SEED).strip())
     monkeypatch.setenv("ABOM_ADVISORIES_TTL", "0")
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.https_open", urlopen)
     ids = {item.id for item in load_advisories()}
     assert "ABOM-2026-0001" in ids
     assert "ABOM-2026-0099" not in ids
@@ -255,7 +255,7 @@ def test_signed_https_advisory_feed_replaces_packaged_copy(
     monkeypatch.setenv("ABOM_ADVISORIES", _FEED)
     monkeypatch.setenv("ABOM_ADVISORIES_PUBKEY", public_from_seed(_SEED).strip())
     monkeypatch.setenv("ABOM_ADVISORIES_TTL", "0")
-    monkeypatch.setattr("abom.net.urllib.request.urlopen", urlopen)
+    monkeypatch.setattr("abom.net.https_open", urlopen)
     ids = {item.id for item in load_advisories()}
     assert ids == {"ABOM-2026-0099"}
     assert refresh_advisory_feed().startswith("updated advisories")

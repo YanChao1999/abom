@@ -363,11 +363,15 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         use_target = arguments.get("use_target")
         workspace = arguments.get("workspace")
         agent = arguments.get("agent")
+        confine = _mcp_workspace()
         return cmd_install_recipe(
             _required(arguments, "name"),
-            use_target=_workspace_target(use_target if isinstance(use_target, str) else None),
+            use_target=_workspace_target(
+                use_target if isinstance(use_target, str) else None, allow_nearest=True
+            ),
             agent=agent if isinstance(agent, str) else None,
             workspace=_workspace_target(workspace if isinstance(workspace, str) else None),
+            confine=confine,
         )
     if name == "search_installed":
         found = cmd_search(arguments.get("query"))
@@ -380,20 +384,23 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
             _required(arguments, "name"),
             target,
             arguments.get("link_name"),
+            confine=_mcp_workspace(),
         )
     if name == "init_project":
         agent = arguments.get("agent")
+        confine = _mcp_workspace()
         if isinstance(agent, str):
-            return cmd_init(agents=[agent])
+            return cmd_init(agents=[agent], confine=confine)
         if isinstance(agent, list) and agent and all(isinstance(item, str) for item in agent):
-            return cmd_init(agents=agent)
-        return cmd_init()
+            return cmd_init(agents=agent, confine=confine)
+        return cmd_init(confine=confine)
     if name == "add_recipe":
         agent = arguments.get("agent")
         return "\n".join(
             cmd_add(
                 _required(arguments, "name"),
                 agent=agent if isinstance(agent, str) else None,
+                confine=_mcp_workspace(),
             )
         )
     if name == "use_tool":
@@ -402,16 +409,22 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         workspace = arguments.get("workspace")
         return cmd_use(
             _required(arguments, "name"),
-            _workspace_target(target if isinstance(target, str) else None),
+            _workspace_target(
+                target if isinstance(target, str) else None, allow_nearest=True
+            ),
             agent=agent if isinstance(agent, str) else None,
             link_name=arguments.get("link_name"),
             workspace=_workspace_target(workspace if isinstance(workspace, str) else None),
+            confine=_mcp_workspace(),
         )
     if name == "unuse_tool":
         target = arguments.get("target_repo")
         return cmd_unuse(
             _required(arguments, "name"),
-            _workspace_target(target if isinstance(target, str) else None),
+            _workspace_target(
+                target if isinstance(target, str) else None, allow_nearest=True
+            ),
+            confine=_mcp_workspace(),
         )
     if name == "update_catalog":
         return "\n".join(cmd_update())
@@ -423,7 +436,7 @@ def _dispatch(name: str, arguments: dict[str, Any]) -> str:
         return cmd_rollback(_required(arguments, "name"))
     if name == "sync_tools":
         lock_file = arguments.get("lock_file")
-        path = Path(lock_file).expanduser() if isinstance(lock_file, str) and lock_file else None
+        path = _confined_lock_path(lock_file)
         return "\n".join(cmd_sync(path))
     if name == "audit_lock":
         lock_file = arguments.get("lock_file")
@@ -463,17 +476,36 @@ def _visible_tools() -> list[dict[str, Any]]:
     return [tool for tool in _TOOLS if tool["name"] in _READ_TOOLS]
 
 
-def _workspace_target(target: str | None) -> str | None:
-    if target is None or not str(target).strip():
-        return None
+def _mcp_workspace() -> Path:
     try:
-        workspace = find_workspace().resolve()
+        return find_workspace().resolve()
     except ProjectError as exc:
         raise AbomError(str(exc)) from exc
-    resolved = Path(target).expanduser().resolve(strict=False)
+
+
+def _workspace_target(target: str | None, *, allow_nearest: bool = False) -> str | None:
+    if target is None:
+        return None
+    cleaned = str(target).strip()
+    if allow_nearest and cleaned in {".", ""}:
+        return "."
+    if not cleaned:
+        return None
+    workspace = _mcp_workspace()
+    resolved = Path(cleaned).expanduser().resolve(strict=False)
     if resolved != workspace and workspace not in resolved.parents:
         raise AbomError(f"MCP target '{resolved}' is outside the current workspace")
     return str(resolved)
+
+
+def _confined_lock_path(lock_file: object) -> Path | None:
+    if not isinstance(lock_file, str) or not lock_file.strip():
+        return None
+    resolved = Path(lock_file).expanduser().resolve(strict=False)
+    workspace = _mcp_workspace()
+    if resolved != workspace and workspace not in resolved.parents:
+        raise AbomError(f"MCP target '{resolved}' is outside the current workspace")
+    return resolved
 
 
 def _required(arguments: dict[str, Any], key: str) -> str:
